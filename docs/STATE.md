@@ -1,4 +1,4 @@
-# Maneframe: current state (2026-11-13; v0.3.1 released 2026-11-13, later work listed under Unreleased in CHANGELOG.md)
+# Maneframe: current state (2026-11-29; v0.3.1 released 2026-11-13, later work listed under Unreleased in CHANGELOG.md)
 
 What exists today. Verified means checked by a test or by a run; untested means written but never exercised. Next work: `docs/TASKS.md`.
 
@@ -32,6 +32,7 @@ The browser plays the file as a blob URL (the original, not the transcoded copy)
 | `prompts/commentary_system.txt` | Announcer prompt; `MAX_QUIPS` replaced at load; cached per process (restart after editing) | Works with the 9B model; quality on real motion not judged |
 | `prompts/lion_dance_glossary.txt`, `examples.txt`, `styles/{hype,deadpan,broadcast}.txt` | Glossary (about 16 terms, DRAFT: owner to review) and style text are appended to the system prompt by `llm.load_system_prompt(style)`; `examples.txt` holds only a format comment and is added once it has real examples. Loaded and checked at startup | Prompt building tested; effect on commentary quality not yet judged |
 | `scripts/eval_commentary.py` | LLM-only eval: windows of clips in `eval/clips.txt` x chosen styles -> `eval/results/<timestamp>.csv` (clip, window, t, style, prompt_hash, text, rating); `--summarize` prints mean rating per prompt hash and style | Summarize logic unit-tested; the plain live run is untested. `--rotate-terms`/`--seed` (arm s2, eval only) run live on 35B, 2 runs x 5 clips; unit-tested in `tests/test_term_file.py` |
+| `scripts/judge_check.py` | Eval tooling for checking the grounding judge against the owner (DECISIONS D22): `sample` freezes 60 judged lines (clip x judge verdict, seed 61, rubric v3 pools only) as `eval/judge_check_s61.csv`; `make` writes the rating page, sheet, key and copies of the judged strips to `logs/grounding/judge_check/s61/`; `report` prints Cohen's kappa with a bootstrap interval and the D22 band; `retest` compares the judge with itself on lines it judged twice | Sample and sheet built on the real pools; the page loaded and rated in headless Chromium; `report` verified on synthetic ratings only (`tests/test_judge_check.py` and a temp-folder run). The owner's ratings are pending (MC-11) |
 
 ### Behavior worth knowing
 - Limits: extensions `.mp4 .mov .avi`, `MAX_UPLOAD_MB` (2048), `MAX_VIDEO_SECONDS` (1800). Long clips (10+ min) are allowed by the limits but untested. Rejections are HTTP 400 `{"detail": ...}` and delete the file.
