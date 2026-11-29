@@ -3,7 +3,7 @@
 Design decisions are in `docs/DECISIONS.md`; what is implemented is in `docs/STATE.md`.
 
 ## Maintenance mode (2026-11-13)
-v0.3.1 is released (GitHub Release, 2026-11-13); the project moves to maintenance, no new features planned.
+v0.3.1 is released (GitHub Release, 2026-11-13); Phase 4 below is the active work; the Parked list stays parked.
 v0.3.1 delivers: a portable Windows zip that downloads the chosen Qwen model at first run and loads the 35B on PCs with an integrated plus a discrete GPU (MC-9, MC-10 passed).
 It also delivers mp4 export (original or 9:16 with trim and captions), and the local backend and React player with time-synced commentary and TTS.
 
@@ -17,6 +17,18 @@ Parked (pick up from here):
 - The 5 s polling fallback in a browser (the WebSocket-drop spec passes; a manual browser look is not done).
 - Launcher stdout buffering when redirected (`packaging/launcher.py`).
 - Open manual checks: MC-2, MC-3, MC-4, MC-6 (`docs/MANUAL_CHECKS.md`).
+
+## Phase 4: measurement, then perception (started 2026-11-29)
+Numbered bursts, each ending in reviewed PRs. Cloud compute for evals and training only (D21). Only measured numbers.
+Committed:
+- Burst 1 (s61): check the grounding judge against the owner: 60 already-judged lines, stratified by clip and verdict, rated blind; bands in D22.
+- Burst 2 (s62): cloud eval arms on the 5-clip set. Modal: llama-server with the same Q3 GGUF on an L4 (time per window and cost per performance; hardware only). OpenRouter: Qwen3.6-35B-A3B at full precision, or the closest same-family model, named; same clips, judge, rubric and decision rule. Gate: full precision wins clearly, so quantization was the problem: plan a higher-quality model option and stop vision work. Nothing wins, so perception is the bottleneck: Bursts 3 to 5 only if the owner confirms.
+Gated (only if the Burst 2 gate says go and the owner confirms):
+- Burst 3: pose dataset. The best labeler from s62 (or the facts arm) labels training frames with the closed pose enum; the owner hand-labels a held-out test set (about 150 frames) in a one-keypress mode; the labeler is scored on that set as a baseline. Trained on model labels, tested on the owner's.
+- Burst 4: train the pose classifier on Modal (scripted), held-out test, ONNX export.
+- Burst 5: the classifier as the facts arm under the usual rule; v0.4.0 only if it wins.
+- Later, optional: motion watcher and named moves, only if pose facts proved reliable.
+Not doing: TypeScript conversion, the lion dance team pilot (until a quality win ships), Gemini free tier.
 
 ## Done
 - Upload validation, job store, WebSocket progress, background pipeline with cleanup of job files.

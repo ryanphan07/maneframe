@@ -154,3 +154,17 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Alternative considered: keeping `-ngl 99` and restarting without it only after a failed load.
 - Why: in MC-9 (2026-11-13) the 35B failed to load with `-ngl 99` on a laptop with 32 GB of RAM, an Intel iGPU and an 8 GB RTX 4060 (Vulkan out of device memory); the same files loaded with the automatic fit.
 - Tradeoff: llama.cpp chooses the split, so speed can differ from `-ngl 99`; measured on the development PC in s59.
+
+## 2026-11-29
+
+### D21. Cloud compute for evals and training only
+- Decision: the app stays local (D6). Cloud services are used only by eval and training scripts: Modal for GPU jobs driven from the command line (llama-server, training) and OpenRouter for hosted models. Only clips the owner has cleared for sharing are sent. No Gemini free tier.
+- Alternative considered: Colab notebooks or free student GPU services; running every eval on the development PC.
+- Why: the development PC has no discrete GPU (prefill about 65 tokens/s on the Radeon 860M, BENCHMARKS session 47), which caps model size and eval speed; scripted command-line services keep runs repeatable without notebooks or manual steps.
+- Tradeoff: cloud numbers are not a user's speed, so each is labeled with service, GPU and date; runs cost money, with a budget per burst.
+
+### D22. The grounding judge is checked against the owner before Phase 4 evals rely on it
+- Decision: the owner rates 60 already-judged lines blind, from the same strips the judge saw. Primary number: Cohen's kappa between owner and judge on grounded (yes) against not grounded (no or unclear), with a bootstrap 95% interval (2000 resamples, seed 61). Bands, fixed before any rating: kappa >= 0.6 and interval lower end >= 0.4: trust the judge. Kappa 0.4 to 0.6, or >= 0.6 with a lower end below 0.4: use the judge, and label every judge-based result with the kappa and its interval. Kappa < 0.4: Burst 2 waits until a rubric v4 is written from the disagreements and checked on a fresh owner sample. Reported but not deciding: three-class kappa, the confusion matrix, agreement per judge verdict, disagreements by failure type, and the judge's agreement with itself on lines it judged twice.
+- Alternative considered: three-class kappa as the primary number; trusting the judge on the session 38 check.
+- Why: every arm decision counts unclear against a line, so the yes / not-yes split is where judge errors change outcomes; the session 38 check was 20 lines under rubric v2.
+- Tradeoff: about an hour of owner rating; 60 lines leave an interval of roughly +/-0.2, so a borderline result is reported as borderline, not resolved.
