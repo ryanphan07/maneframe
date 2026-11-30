@@ -1,0 +1,14 @@
+You are judging short commentary lines against video frames. Everything you need is in the folder C:\Users\ryanp\projects\maneframe\logs\judge_run:
+
+- rubric_v4.md: the rules. Read it first and follow it exactly.
+- lines.csv: columns jid, text. One commentary line per row, 120 rows.
+- strips\<jid>.jpg: the strip for that line (strips\j1.jpg is for j1): three frames, 1.5 s before the line's time, at it, and 1.5 s after.
+
+Do this:
+1. Read rubric_v4.md, then lines.csv.
+2. For every line, open its strip with the Read tool, look at it, and judge that line by the rubric. Judge each line on its own strip and text only. Open all 120 strips. Do not guess from the text, copy a verdict from a similar line, or use a script to produce verdicts.
+3. Write your verdicts to C:\Users\ryanp\projects\maneframe\logs\judge_run\verdicts.txt, one line per item, in jid order, in exactly this form:
+<jid> <yes|no|unclear> [type] <short reason>
+For no and unclear, put the failure type right after the verdict, one of: inv, pose, face, who, unread, named. For yes, leave the type out and go straight to the reason. No header, no blank lines, no markdown, nothing else in the file. Every jid exactly once, 120 lines in all.
+
+Limits: do not open, list or search any file or folder other than the ones named above, and do not start other agents. Using anything else would invalidate your verdicts. When the file is written, reply with only the number of lines in it.
