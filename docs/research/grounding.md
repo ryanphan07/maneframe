@@ -356,7 +356,57 @@ Verdict: **neither arm wins; `hype.txt` unchanged, no DECISIONS entry, rotation 
 
 # Session 61: judge check against the owner
 
-Question: does the judge (a Claude Code session applying rubric v3 with the session 39 addendum) agree with the owner? The bands that answer it are fixed in DECISIONS D22, before any rating. Owner ratings pending (MC-11).
+Question: does the judge (a Claude Code session applying rubric v3 with the session 39 addendum) agree with the owner? The bands that answer it are fixed in DECISIONS D22, before any rating. The owner rated all 60 lines (result below).
+
+## Owner result (60 of 60 rated, from `logs/grounding/judge_check/s61/report.md`)
+
+n = 60 rated lines (rubric v3)
+
+### Primary (DECISIONS D22): grounded (yes) against not grounded (no or unclear)
+
+- Cohen's kappa: 0.250
+- bootstrap 95% interval: 0.032 to 0.455 (2000 resamples, seed 61)
+- D22 band: fix: Burst 2 waits until a rubric v4 is written from the disagreements and checked on a fresh owner sample
+- raw agreement: 36 of 60 (60.0%)
+
+### Reported, not deciding
+
+- three-class kappa: 0.200, bootstrap 95% interval 0.040 to 0.363 (2000 resamples, seed 61)
+- three-class raw agreement: 28 of 60 (46.7%)
+- raw agreement reweighted to the pools' natural verdict mix (yes 55.2%, no 19.0%, unclear 25.8%): grounded against not 65.9%, three-class 56.2%
+
+#### Confusion matrix (rows judge, columns owner)
+
+| judge \ owner | yes | no | unclear | total |
+|---|---|---|---|---|
+| yes | 16 | 2 | 2 | 20 |
+| no | 8 | 10 | 2 | 20 |
+| unclear | 12 | 6 | 2 | 20 |
+
+#### Agreement per judge verdict
+
+| judge verdict | n | same verdict | same side (grounded or not) |
+|---|---|---|---|
+| yes | 20 | 16 of 20 (80.0%) | 16 of 20 (80.0%) |
+| no | 20 | 10 of 20 (50.0%) | 12 of 20 (60.0%) |
+| unclear | 20 | 2 of 20 (10.0%) | 8 of 20 (40.0%) |
+
+#### Disagreements by failure type
+
+32 lines differ; 24 of them change grounded against not grounded.
+
+| type | lines | change grounded | sid |
+|---|---|---|---|
+| inv | 12 | 8 | 1, 3, 12, 13, 20, 29, 31, 32, 33, 39, 42, 48 |
+| unread | 8 | 6 | 5, 14, 19, 30, 34, 40, 41, 43 |
+| pose | 5 | 3 | 21, 45, 54, 57, 58 |
+| named | 3 | 3 | 4, 15, 59 |
+| who | 2 | 2 | 11, 27 |
+| face | 1 | 1 | 50 |
+| untyped | 1 | 1 | 37 |
+
+## Patterns in the 32 disagreements
+From the owner's notes in report.md: the judge said unclear or no on stances the frames show (horse stance, low stance), on events the frames show (scroll drop, entering, drummers arriving, show ending), on movement the frames show changing (stirring, wiggle, rising), and on vibe labels for the lion in focus. It said yes where the owner knew better: a lion sitting called crouching, "gymnastics exit" with no gymnastics, text on a scroll it cannot read, and actions claimed for lions with no performers inside (on that last point the judge said yes on sid 37; on sids 30 and 42 it said unclear and the owner no).
 
 ## Method
 - `backend/scripts/judge_check.py` (`sample`, `make`, `report`, `retest`). Only the rubric v3 pools: `pool_s38`, `pool_s39`, `pool_s40`, `pool_s45`, `pool_s53` (920 judgments). A line is one clip + t + text; the earliest pool's verdict counts: 830 unique lines, of which the judge called 458 yes (55.2%), 158 no (19.0%) and 214 unclear (25.8%). Lines the owner saw in session 38 (`logs/grounding/20261104-031755.csv`) are excluded; none of them is in these pools.
