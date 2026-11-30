@@ -168,3 +168,11 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Alternative considered: three-class kappa as the primary number; trusting the judge on the session 38 check.
 - Why: every arm decision counts unclear against a line, so the yes / not-yes split is where judge errors change outcomes; the session 38 check was 20 lines under rubric v2.
 - Tradeoff: about an hour of owner rating; 60 lines leave an interval of roughly +/-0.2, so a borderline result is reported as borderline, not resolved.
+
+## 2026-11-30
+
+### D23. Rubric v4 and a second, fresh judge check
+- Decision: the s61 check gave kappa 0.25 (bootstrap 95% interval 0.03 to 0.46) on grounded against not grounded, D22's fix band. Rubric v4 (docs/research/rubric_v4.md) is written from the owner's disagreements and notes, and the judge becomes fresh Claude Code subagents that see only the rubric, the line and its strip, in two independent passes. v4 is checked on 60 lines the owner has not rated, stratified by clip and rubric v3 verdict (seed 62), leaving out the s61 sample and the session 53 four-frame lines (their strips came from un-tone-mapped originals). Pass A is the judge's call and D22's bands apply unchanged. If v4 also lands below 0.4, rubric work stops: the Burst 2 quality comparison is rated by the owner on a blind pool of 30 lines per arm, without the LLM judge.
+- Alternative considered: judging the s61 lines again with v4 (in-sample, so optimistic: reported, not deciding); a fresh sample of 40 (about 15 minutes less rating, but a wider interval that makes the trust band nearly unreachable); dropping the LLM judge now.
+- Why: on 12 of the 20 lines the judge called unclear the owner said yes, mostly stances and visible events; the judge also changed its own call on 22 of 90 re-judged lines. A self-contained rubric and independent passes target both; a fresh sample keeps the check honest.
+- Tradeoff: about another hour of owner rating; v4 leans toward yes when the frames fit, so v4 grounded rates are not comparable with v3's.

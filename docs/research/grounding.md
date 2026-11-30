@@ -356,7 +356,57 @@ Verdict: **neither arm wins; `hype.txt` unchanged, no DECISIONS entry, rotation 
 
 # Session 61: judge check against the owner
 
-Question: does the judge (a Claude Code session applying rubric v3 with the session 39 addendum) agree with the owner? The bands that answer it are fixed in DECISIONS D22, before any rating. Owner ratings pending (MC-11).
+Question: does the judge (a Claude Code session applying rubric v3 with the session 39 addendum) agree with the owner? The bands that answer it are fixed in DECISIONS D22, before any rating. The owner rated all 60 lines (result below).
+
+## Owner result (60 of 60 rated, from `logs/grounding/judge_check/s61/report.md`)
+
+n = 60 rated lines (rubric v3)
+
+### Primary (DECISIONS D22): grounded (yes) against not grounded (no or unclear)
+
+- Cohen's kappa: 0.250
+- bootstrap 95% interval: 0.032 to 0.455 (2000 resamples, seed 61)
+- D22 band: fix: Burst 2 waits until a rubric v4 is written from the disagreements and checked on a fresh owner sample
+- raw agreement: 36 of 60 (60.0%)
+
+### Reported, not deciding
+
+- three-class kappa: 0.200, bootstrap 95% interval 0.040 to 0.363 (2000 resamples, seed 61)
+- three-class raw agreement: 28 of 60 (46.7%)
+- raw agreement reweighted to the pools' natural verdict mix (yes 55.2%, no 19.0%, unclear 25.8%): grounded against not 65.9%, three-class 56.2%
+
+#### Confusion matrix (rows judge, columns owner)
+
+| judge \ owner | yes | no | unclear | total |
+|---|---|---|---|---|
+| yes | 16 | 2 | 2 | 20 |
+| no | 8 | 10 | 2 | 20 |
+| unclear | 12 | 6 | 2 | 20 |
+
+#### Agreement per judge verdict
+
+| judge verdict | n | same verdict | same side (grounded or not) |
+|---|---|---|---|
+| yes | 20 | 16 of 20 (80.0%) | 16 of 20 (80.0%) |
+| no | 20 | 10 of 20 (50.0%) | 12 of 20 (60.0%) |
+| unclear | 20 | 2 of 20 (10.0%) | 8 of 20 (40.0%) |
+
+#### Disagreements by failure type
+
+32 lines differ; 24 of them change grounded against not grounded.
+
+| type | lines | change grounded | sid |
+|---|---|---|---|
+| inv | 12 | 8 | 1, 3, 12, 13, 20, 29, 31, 32, 33, 39, 42, 48 |
+| unread | 8 | 6 | 5, 14, 19, 30, 34, 40, 41, 43 |
+| pose | 5 | 3 | 21, 45, 54, 57, 58 |
+| named | 3 | 3 | 4, 15, 59 |
+| who | 2 | 2 | 11, 27 |
+| face | 1 | 1 | 50 |
+| untyped | 1 | 1 | 37 |
+
+## Patterns in the 32 disagreements
+From the owner's notes in report.md: the judge said unclear or no on stances the frames show (horse stance, low stance), on events the frames show (scroll drop, entering, drummers arriving, show ending), on movement the frames show changing (stirring, wiggle, rising), and on vibe labels for the lion in focus. It said yes where the owner knew better: a lion sitting called crouching, "gymnastics exit" with no gymnastics, text on a scroll it cannot read, and actions claimed for lions with no performers inside (on that last point the judge said yes on sid 37; on sids 30 and 42 it said unclear and the owner no).
 
 ## Method
 - `backend/scripts/judge_check.py` (`sample`, `make`, `report`, `retest`). Only the rubric v3 pools: `pool_s38`, `pool_s39`, `pool_s40`, `pool_s45`, `pool_s53` (920 judgments). A line is one clip + t + text; the earliest pool's verdict counts: 830 unique lines, of which the judge called 458 yes (55.2%), 158 no (19.0%) and 214 unclear (25.8%). Lines the owner saw in session 38 (`logs/grounding/20261104-031755.csv`) are excluded; none of them is in these pools.
@@ -376,3 +426,39 @@ Reading: the judge changes its grounded / not-grounded call on about one line in
 
 ## Found while building the sheet: session 53 strips came from a different copy of the clips
 All 117 four-frame lines of `pool_s53` were judged from strips of the original clips (4K HEVC HDR, not tone-mapped: paler colors, and a different crop on some clips): re-rendering from the originals reproduces 117 of 117 images byte for byte, from the `prepared` copies 0 of 117. The drift sample in the same pool reused the session 45 strips. In this session's sample, the 51 lines from the other judgments match renders of the `prepared` copies byte for byte and the 9 session 53 lines do not. The two strip pairs compared by eye show the same moments. So the session 53 grounding and notable comparisons (arm against drift sample) also differed in picture, not only in arm. The verdict does not rest on them alone: the speed condition failed on run 1 (0.81x against 0.8x). Not re-judged.
+
+# Session 62: rubric v4 and a fresh judge check (D23)
+
+Question: does a judge made of fresh Claude Code subagents applying rubric v4 (`rubric_v4.md`) agree with the owner on lines the owner has not rated for grounding? The deciding number is D22's, on pass A against the owner on the 60 fresh lines. Owner ratings pending (MC-12).
+
+## Method
+- Fresh sample: `eval/judge_check_s62.csv` (same columns as s61), 60 lines, seed 62, 4 per clip x rubric v3 verdict, no short cell. Left out of the 830 unique lines: the 60 s61 lines (by clip and text) and the 117 session 53 four-frame lines (arms f1, f2), 168 in all (9 are both), leaving 662. Running `sample` again reproduces both sample files. 4 of the fresh lines were on an owner humor sheet the owner rated (1 on pool_s38, 3 on pool_s40): rated for humor, not for grounding.
+- Packet: the 60 fresh and the 60 s61 lines shuffled together as j1..j120 (seed 62) in `logs/grounding/judge_check/s62/judge_packet/`, strips copied from the images the rubric v3 judge saw.
+- Judge: one fresh general-purpose subagent per pass, model `claude-sonnet-5-5`, the same prompt for both (`judge_prompt.txt`), given `rubric_v4.md`, `lines.csv` and the strips in a separate folder without the id map. Pass A's file was moved away before pass B started.
+- Checked in the subagents' transcripts: each pass opened all 120 strips and otherwise used only the rubric, the lines and its own verdict file; both prompts equal `judge_prompt.txt`.
+- What a subagent gets besides the prompt: the harness adds the project's agent instructions and the checked-out branch's recent commit subjects. A first run of both passes had the s61 aggregate result in a commit subject. It was set aside (`judge_packet/superseded_run1/`) before any number was computed from it, and both passes were run again with `main` checked out; their context then held no result and no line verdict.
+- `make --tag s62` writes the owner's sheet for the fresh 60, with the rubric v4 text folded on the page; `key.csv` holds pass A, pass B and the rubric v3 call.
+
+## Before the owner's new ratings
+These need no fresh ratings (`judge_check.py insample --tag s62`). The in-sample kappa is optimistic, because v4 was written from the owner's disagreements on those 60 lines, and it decides nothing. Agreement between the passes is agreement of one model with itself, not with the owner.
+
+### Pass A against pass B, all 120 lines (reported, not deciding)
+
+- grounded against not grounded: kappa 0.917, bootstrap 95% interval 0.834 to 0.983 (2000 resamples, seed 61), raw agreement 115 of 120 (95.8%)
+- yes / no / unclear: kappa 0.880, bootstrap 95% interval 0.796 to 0.953 (2000 resamples, seed 61), raw agreement 112 of 120 (93.3%)
+
+### Rubric v4 pass A against the owner, the s61 60 (in-sample: v4 was written from these lines; reported, not deciding)
+
+- grounded against not grounded: kappa 0.730, bootstrap 95% interval 0.552 to 0.893 (2000 resamples, seed 61), raw agreement 52 of 60 (86.7%)
+- yes / no / unclear: kappa 0.576, bootstrap 95% interval 0.408 to 0.747 (2000 resamples, seed 61), raw agreement 46 of 60 (76.7%)
+- rubric v3 on the same lines, grounded against not grounded: kappa 0.250
+
+### Verdict mix on the fresh 60 (reported, not deciding)
+
+The sample was stratified by the rubric v3 verdict, so the v3 row is set by the sampling, not by the clips.
+
+| judge | yes | no | unclear |
+|---|---|---|---|
+| rubric v3 | 20 (33.3%) | 20 (33.3%) | 20 (33.3%) |
+| rubric v4, pass A | 29 (48.3%) | 27 (45.0%) | 4 (6.7%) |
+| rubric v4, pass B | 26 (43.3%) | 29 (48.3%) | 5 (8.3%) |
