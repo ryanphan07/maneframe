@@ -2,14 +2,25 @@ import os
 from typing import Literal
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+# Keys backend/.env may also hold for the eval-only cloud scripts (DECISIONS D21). The app ignores them; any other
+# unknown key is still an error.
+EVAL_ONLY_ENV_KEYS = ("OPENROUTER_API_KEY", "MODAL_LLAMA_API_KEY", "MODAL_LLAMA_BASE_URL")
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_eval_only_keys(cls, data):
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k.upper() not in EVAL_ONLY_ENV_KEYS}
+        return data
 
     LLM_BASE_URL: str = "http://127.0.0.1:8080/v1"
     LLM_API_KEY: str = "local-key"
