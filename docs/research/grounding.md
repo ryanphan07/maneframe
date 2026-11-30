@@ -353,3 +353,26 @@ Anchor consistency: the same 10 lines averaged 2.10 here and 2.20 in pool_s38 (d
 Rules: both need mean >= anchor mean + 0.7 = 2.80. Arm s: 1.88 fails (below the anchors, -0.22). Arm s2: 2.36 fails (+0.26 over anchors; the +0.3 over arm s, 0.48, would pass but is moot). Grounding conditions held for both and were not needed.
 
 Verdict: **neither arm wins; `hype.txt` unchanged, no DECISIONS entry, rotation stays eval-only.** s2 was the better-liked arm (20% of lines rated 4-5 against 4% and 10%), but the gain over the plain prompt is small. The slang direction is not worth a prompt change on this evidence.
+
+# Session 61: judge check against the owner
+
+Question: does the judge (a Claude Code session applying rubric v3 with the session 39 addendum) agree with the owner? The bands that answer it are fixed in DECISIONS D22, before any rating. Owner ratings pending (MC-11).
+
+## Method
+- `backend/scripts/judge_check.py` (`sample`, `make`, `report`, `retest`). Only the rubric v3 pools: `pool_s38`, `pool_s39`, `pool_s40`, `pool_s45`, `pool_s53` (920 judgments). A line is one clip + t + text; the earliest pool's verdict counts: 830 unique lines, of which the judge called 458 yes (55.2%), 158 no (19.0%) and 214 unclear (25.8%). Lines the owner saw in session 38 (`logs/grounding/20261104-031755.csv`) are excluded; none of them is in these pools.
+- Frozen sample: `eval/judge_check_s61.csv` (sid, pool, pool_id, clip, t), 60 lines, seed 61, 4 per clip x judge verdict in all 15 cells (the smallest cell had 18 lines, so no cell was short). Running `sample` again reproduces the file.
+- `make` writes `logs/grounding/judge_check/s61/` (git-ignored). The owner rates in `index.html` from the strip alone; the page and `sheet.csv` carry no judge verdict, pool or arm. Each strip is a copy of the image the judge's page was built from, not a new render.
+- The sample is a third judge-yes against 55% in the pools. Kappa depends on that mix, so `report` also gives raw agreement reweighted to the natural mix.
+
+## Retest: the judge against itself
+90 pairs (the earliest judgment against each later one) on lines judged in more than one pool, 30 each for s38 then s39, s38 then s40, and s45 then s53. All are lines of default-prompt runs reused as drift samples, and each pair was judged from the same image file.
+
+| | kappa | raw agreement |
+|---|---|---|
+| grounded against not grounded | 0.51 | 68 of 90 (75.6%) |
+| yes / no / unclear | 0.47 | 62 of 90 (68.9%) |
+
+Reading: the judge changes its grounded / not-grounded call on about one line in four, and its kappa with itself is inside D22's middle band. The owner-judge kappa is unlikely to be far above that. D22 is unchanged.
+
+## Found while building the sheet: session 53 strips came from a different copy of the clips
+All 117 four-frame lines of `pool_s53` were judged from strips of the original clips (4K HEVC HDR, not tone-mapped: paler colors, and a different crop on some clips): re-rendering from the originals reproduces 117 of 117 images byte for byte, from the `prepared` copies 0 of 117. The drift sample in the same pool reused the session 45 strips. In this session's sample, the 51 lines from the other judgments match renders of the `prepared` copies byte for byte and the 9 session 53 lines do not. The two strip pairs compared by eye show the same moments. So the session 53 grounding and notable comparisons (arm against drift sample) also differed in picture, not only in arm. The verdict does not rest on them alone: the speed condition failed on run 1 (0.81x against 0.8x). Not re-judged.
