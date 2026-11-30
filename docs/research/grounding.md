@@ -462,3 +462,68 @@ The sample was stratified by the rubric v3 verdict, so the v3 row is set by the 
 | rubric v3 | 20 (33.3%) | 20 (33.3%) | 20 (33.3%) |
 | rubric v4, pass A | 29 (48.3%) | 27 (45.0%) | 4 (6.7%) |
 | rubric v4, pass B | 26 (43.3%) | 29 (48.3%) | 5 (8.3%) |
+
+# Session 63: Burst 2 tooling (cloud arms not run)
+
+Date 2026-11-30. Judging and cloud setup are fixed in DECISIONS D24. Nothing was deployed, no paid or keyed call was made and no clip left the PC.
+
+## How an arm is run
+The path is the one that produced the earlier pools: `backend/scripts/eval_commentary.py` on the 5-clip set (`eval/clips.txt`, 20 windows), `--prepared-dir`, hype (prompt hash 5d0d5557), 6 frames per window within the 896 px frame budget, llama-server with `-c 8192`, 2 runs per arm. `--arm` turns on the arm record; `--backend` is `local` (default), `modal` or `openrouter`. From the repo root, with `$prep = "C:\Users\ryanp\Downloads\maneframe_eval\prepared"`:
+
+```
+backend\venv\Scripts\python backend\scripts\eval_commentary.py --arm base_local --prepared-dir $prep --out-dir eval\results\s64base1
+backend\venv\Scripts\python backend\scripts\eval_commentary.py --arm modal_l4 --backend modal --base-url https://<endpoint>/v1 --l4-usd-per-second <price> --prepared-dir $prep --out-dir eval\results\s64modal1
+backend\venv\Scripts\python backend\scripts\eval_commentary.py --arm or_bf16 --backend openrouter --prepared-dir $prep --out-dir eval\results\s64or1
+```
+
+- Output: `eval/results/<folder>/<time>.csv` as before, plus the columns `arm, backend, model_id, provider, quantization, commit` on every line. `<time>.stats.json` gets an `arm` block: time per window (mean, min, max), every call (provider, model, latency, usage and cost as returned, whether the JSON schema was sent, errors), failed windows, and cost. An interrupted run keeps its stats with `complete: false`.
+- Run every arm from one commit with a clean tree (D24); a dirty tree is recorded as `<hash>+dirty`.
+- `local` sends the same request as a plain run. A `local` or `modal` arm refuses to start unless `/v1/models` names the 35B UD-Q3_K_XL.
+- `modal` changes only the base URL and key. `openrouter` sends the model id and the routing below, `reasoning: {enabled: false}` (thinking off) and `usage: {include: true}`, and does not send llama-server's `chat_template_kwargs`.
+- If a server rejects the JSON schema with HTTP 400, the app's code retries without it; the run counts those calls (`calls_without_schema`) and warns.
+- Modal cost = (cold start + time from ready to the last reply) x the L4 price given with `--l4-usd-per-second`; the price and `--rate-date` (default today) are stored with it. `usd_per_window` is the window time alone. Modal also bills the idle time before scale-down, CPU and memory; check the dashboard.
+- `--dry-run` (eval script, or `backend/scripts/cloud/modal_llama.py --dry-run`) prints what would be sent without network: 116 frames in 20 requests per run, 232 frames per service for 2 runs, without retries.
+
+## OpenRouter availability (checked 2026-11-30 10:39 UTC)
+Public, keyless GETs of `/api/v1/models` and `/api/v1/models/<id>/endpoints` for the Qwen 3.5 to 3.8 models. Model id `qwen/qwen3.6-35b-a3b` (Hugging Face `Qwen/Qwen3.6-35B-A3B`, text, image and video input). Status and quantization are as the listing returned them; the meaning of a negative status was not checked.
+
+| endpoint tag | quantization | status | USD per M input | USD per M output | response_format listed |
+|---|---|---|---|---|---|
+| darkbloom/fp4 | fp4 | 0 | 0.050 | 0.700 | yes |
+| primeintellect/flex | fp8 | 0 | 0.060 | 0.450 | yes |
+| deepinfra/fp8/flex | fp8 | 0 | 0.080 | 0.760 | yes |
+| ambient/fp8 | fp8 | 0 | 0.100 | 0.880 | yes |
+| coreweave/fp8 | fp8 | 0 | 0.100 | 0.890 | yes |
+| akashml/fp8 | fp8 | 0 | 0.100 | 0.900 | yes |
+| deepinfra/fp8 | fp8 | 0 | 0.100 | 0.950 | yes |
+| venice/fp8 | fp8 | 0 | 0.100 | 1.000 | no |
+| primeintellect/fp8 | fp8 | -2 | 0.114 | 0.857 | yes |
+| deepinfra/fp8/priority | fp8 | 0 | 0.150 | 1.425 | yes |
+| primeintellect/fast | fp8 | 0 | 0.240 | 1.800 | yes |
+| siliconflow/fp8 | fp8 | 0 | 0.240 | 1.800 | yes |
+
+**No endpoint serves Qwen3.6-35B-A3B at bf16** (11 fp8, 1 fp4). The D24 routing (`quantizations: ["bf16"]`, no fallbacks, data collection denied) would match none. No substitute was picked. The listing does not say which providers satisfy `data_collection: deny`.
+
+Same-family options, by provider:
+
+| model | Hugging Face id | image input | bf16 | fp16 | fp8 | fp4 | not stated |
+|---|---|---|---|---|---|---|---|
+| qwen3.6-35b-a3b | Qwen/Qwen3.6-35B-A3B | yes | - | - | primeintellect, deepinfra, ambient, coreweave, akashml, venice (no response_format), siliconflow | darkbloom | - |
+| qwen3.6-27b | Qwen/Qwen3.6-27B | yes | - | - | chutes, deepinfra, siliconflow, venice | - | alibaba, reka |
+| qwen3.6-flash | - | yes | - | - | - | - | alibaba |
+| qwen3.6-plus | - | yes | - | - | - | - | alibaba |
+| qwen3.5-9b | Qwen/Qwen3.5-9B | yes | primeintellect, deepinfra, parasail | - | siliconflow | darkbloom | together |
+| qwen3.5-27b | Qwen/Qwen3.5-27B | yes | - | - | chutes, deepinfra, siliconflow | - | alibaba (status -5) |
+| qwen3.5-35b-a3b | Qwen/Qwen3.5-35B-A3B | yes | - | - | deepinfra, parasail, siliconflow | darkbloom | venice, alibaba |
+| qwen3.5-122b-a10b | Qwen/Qwen3.5-122B-A10B | yes | - | - | - | - | alibaba |
+| qwen3.5-397b-a17b | Qwen/Qwen3.5-397B-A17B | yes | - | - | deepinfra, parasail | - | alibaba, streamlake, venice |
+| qwen3.5 flash and plus variants (3) | - | yes | - | - | - | - | alibaba |
+| qwen3.7-flash, qwen3.7-plus (and :batch) | - | yes | - | - | - | - | alibaba |
+| qwen3.7-max | - | no | - | - | - | - | alibaba |
+| qwen3.8-27b | Qwen/Qwen3.8-27B | yes | - | cerebras (no response_format) | 14 providers | darkbloom, modelrun, nebius | modal, river, streamlake, alibaba, cloudflare |
+| qwen3.8-27b:batch | Qwen/Qwen3.8-27B | yes | deepinfra | - | - | - | - |
+| qwen3.8-flash | Qwen/Qwen3.8-Flash-Next | yes | - | - | featherless (status -5) | - | alibaba |
+| qwen3.8-max variants and omni-flash (4) | - | yes | - | - | - | - | alibaba |
+| qwen3.8-2.4t-a95b | Qwen/Qwen3.8-2.4T-A95B | no | - | - | - | - | fireworks, alibaba, venice |
+
+Whether the `:batch` variants answer the ordinary chat endpoint was not checked. To run the choice, pass `--model <id>` and, for another precision, `--extra-body` with a full `provider` object; in Windows PowerShell 5.1 the inner quotes need a backslash: `--extra-body '{\"provider\":{\"quantizations\":[\"fp8\"],\"allow_fallbacks\":false,\"data_collection\":\"deny\"}}'`. With more than one provider matching, calls of one run can be served by different providers (recorded per line).
