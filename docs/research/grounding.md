@@ -426,3 +426,39 @@ Reading: the judge changes its grounded / not-grounded call on about one line in
 
 ## Found while building the sheet: session 53 strips came from a different copy of the clips
 All 117 four-frame lines of `pool_s53` were judged from strips of the original clips (4K HEVC HDR, not tone-mapped: paler colors, and a different crop on some clips): re-rendering from the originals reproduces 117 of 117 images byte for byte, from the `prepared` copies 0 of 117. The drift sample in the same pool reused the session 45 strips. In this session's sample, the 51 lines from the other judgments match renders of the `prepared` copies byte for byte and the 9 session 53 lines do not. The two strip pairs compared by eye show the same moments. So the session 53 grounding and notable comparisons (arm against drift sample) also differed in picture, not only in arm. The verdict does not rest on them alone: the speed condition failed on run 1 (0.81x against 0.8x). Not re-judged.
+
+# Session 62: rubric v4 and a fresh judge check (D23)
+
+Question: does a judge made of fresh Claude Code subagents applying rubric v4 (`rubric_v4.md`) agree with the owner on lines the owner has not rated for grounding? The deciding number is D22's, on pass A against the owner on the 60 fresh lines. Owner ratings pending (MC-12).
+
+## Method
+- Fresh sample: `eval/judge_check_s62.csv` (same columns as s61), 60 lines, seed 62, 4 per clip x rubric v3 verdict, no short cell. Left out of the 830 unique lines: the 60 s61 lines (by clip and text) and the 117 session 53 four-frame lines (arms f1, f2), 168 in all (9 are both), leaving 662. Running `sample` again reproduces both sample files. 4 of the fresh lines were on an owner humor sheet the owner rated (1 on pool_s38, 3 on pool_s40): rated for humor, not for grounding.
+- Packet: the 60 fresh and the 60 s61 lines shuffled together as j1..j120 (seed 62) in `logs/grounding/judge_check/s62/judge_packet/`, strips copied from the images the rubric v3 judge saw.
+- Judge: one fresh general-purpose subagent per pass, model `claude-sonnet-5-5`, the same prompt for both (`judge_prompt.txt`), given `rubric_v4.md`, `lines.csv` and the strips in a separate folder without the id map. Pass A's file was moved away before pass B started.
+- Checked in the subagents' transcripts: each pass opened all 120 strips and otherwise used only the rubric, the lines and its own verdict file; both prompts equal `judge_prompt.txt`.
+- What a subagent gets besides the prompt: the harness adds the project's agent instructions and the checked-out branch's recent commit subjects. A first run of both passes had the s61 aggregate result in a commit subject. It was set aside (`judge_packet/superseded_run1/`) before any number was computed from it, and both passes were run again with `main` checked out; their context then held no result and no line verdict.
+- `make --tag s62` writes the owner's sheet for the fresh 60, with the rubric v4 text folded on the page; `key.csv` holds pass A, pass B and the rubric v3 call.
+
+## Before the owner's new ratings
+These need no fresh ratings (`judge_check.py insample --tag s62`). The in-sample kappa is optimistic, because v4 was written from the owner's disagreements on those 60 lines, and it decides nothing. Agreement between the passes is agreement of one model with itself, not with the owner.
+
+### Pass A against pass B, all 120 lines (reported, not deciding)
+
+- grounded against not grounded: kappa 0.917, bootstrap 95% interval 0.834 to 0.983 (2000 resamples, seed 61), raw agreement 115 of 120 (95.8%)
+- yes / no / unclear: kappa 0.880, bootstrap 95% interval 0.796 to 0.953 (2000 resamples, seed 61), raw agreement 112 of 120 (93.3%)
+
+### Rubric v4 pass A against the owner, the s61 60 (in-sample: v4 was written from these lines; reported, not deciding)
+
+- grounded against not grounded: kappa 0.730, bootstrap 95% interval 0.552 to 0.893 (2000 resamples, seed 61), raw agreement 52 of 60 (86.7%)
+- yes / no / unclear: kappa 0.576, bootstrap 95% interval 0.408 to 0.747 (2000 resamples, seed 61), raw agreement 46 of 60 (76.7%)
+- rubric v3 on the same lines, grounded against not grounded: kappa 0.250
+
+### Verdict mix on the fresh 60 (reported, not deciding)
+
+The sample was stratified by the rubric v3 verdict, so the v3 row is set by the sampling, not by the clips.
+
+| judge | yes | no | unclear |
+|---|---|---|---|
+| rubric v3 | 20 (33.3%) | 20 (33.3%) | 20 (33.3%) |
+| rubric v4, pass A | 29 (48.3%) | 27 (45.0%) | 4 (6.7%) |
+| rubric v4, pass B | 26 (43.3%) | 29 (48.3%) | 5 (8.3%) |
