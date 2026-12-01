@@ -204,7 +204,7 @@ def test_openrouter_request_body_routing_and_recorded_fields(monkeypatch, clip, 
 
     mock_sdk(monkeypatch, handler)
     monkeypatch.setattr(httpx, "Client", lambda **kw: pytest.fail("openrouter needs no server probe"))
-    assert run_main(monkeypatch, "--clip", clip, "--out-dir", tmp_path / "out", "--arm", "or_bf16", "--backend", "openrouter") == 0
+    assert run_main(monkeypatch, "--clip", clip, "--out-dir", tmp_path / "out", "--arm", "or_fp8", "--backend", "openrouter") == 0
 
     assert len(seen) == 2
     for request, frames in zip(seen, (6, 2)):  # the second window is 2 s long
@@ -212,7 +212,8 @@ def test_openrouter_request_body_routing_and_recorded_fields(monkeypatch, clip, 
         assert request.headers["authorization"] == f"Bearer {FAKE_KEY}"
         body = json.loads(request.content)
         assert body["model"] == "qwen/qwen3.6-35b-a3b"
-        assert body["provider"] == {"quantizations": ["bf16"], "allow_fallbacks": False, "data_collection": "deny"}
+        assert body["provider"] == {  # D25
+            "quantizations": ["fp8"], "allow_fallbacks": False, "data_collection": "deny", "require_parameters": True}
         assert body["reasoning"] == {"enabled": False} and body["usage"] == {"include": True}
         assert "chat_template_kwargs" not in body
         assert body["response_format"]["json_schema"]["name"] == "commentary"
@@ -226,7 +227,7 @@ def test_openrouter_request_body_routing_and_recorded_fields(monkeypatch, clip, 
     assert {r["provider"] for r in rows if r["window"] == "1"} == {"ProviderA"}
     assert {r["provider"] for r in rows if r["window"] == "2"} == {"ProviderB"}
     assert {(r["arm"], r["backend"], r["model_id"], r["quantization"], r["commit"]) for r in rows} == {
-        ("or_bf16", "openrouter", "qwen/qwen3.6-35b-a3b-0000", "bf16", "abc1234567")}
+        ("or_fp8", "openrouter", "qwen/qwen3.6-35b-a3b-0000", "fp8", "abc1234567")}
     arm = stats["arm"]
     first = arm["calls"][0]
     assert first["provider"] == "ProviderA" and first["model"] == "qwen/qwen3.6-35b-a3b-0000" and first["ok"] is True
@@ -279,20 +280,23 @@ def test_missing_openrouter_key_sends_nothing(monkeypatch, clip, tmp_path):
 
 
 def test_overrides_come_from_the_script_and_the_quantization_follows_the_routing():
-    routing = {"quantizations": ["fp8"], "allow_fallbacks": False, "data_collection": "deny"}
+    routing = {"quantizations": ["bf16"], "allow_fallbacks": False, "data_collection": "deny", "require_parameters": True}
     spec = eb.resolve_backend("openrouter", model="qwen/other", api_key_env="MY_KEY", extra_body={"provider": routing, "seed": 3})
     assert (spec.model, spec.api_key_env, spec.extra_body["provider"], spec.extra_body["seed"]) == ("qwen/other", "MY_KEY", routing, 3)
     run = eb.ArmRun("a", spec, "c")
     run.start()
-    assert run.quantization == "fp8"
-    assert eb.OPENROUTER_ROUTING["quantizations"] == ["bf16"]  # the default is untouched
+    assert run.quantization == "bf16"
+    assert eb.OPENROUTER_ROUTING["quantizations"] == ["fp8"]  # the default is untouched
 
 
 @pytest.mark.parametrize("routing", [
-    {"quantizations": ["bf16"], "allow_fallbacks": True, "data_collection": "deny"},
-    {"quantizations": ["bf16"], "allow_fallbacks": False, "data_collection": "allow"},
-    {"quantizations": [], "allow_fallbacks": False, "data_collection": "deny"},
-    {"quantizations": ["bf16"], "allow_fallbacks": False},
+    {"quantizations": ["fp8"], "allow_fallbacks": True, "data_collection": "deny", "require_parameters": True},
+    {"quantizations": ["fp8"], "allow_fallbacks": False, "data_collection": "allow", "require_parameters": True},
+    {"quantizations": [], "allow_fallbacks": False, "data_collection": "deny", "require_parameters": True},
+    {"quantizations": ["fp8"], "allow_fallbacks": False, "require_parameters": True},
+    {"quantizations": ["fp8"], "allow_fallbacks": False, "data_collection": "deny"},
+    {"quantizations": ["fp8"], "allow_fallbacks": False, "data_collection": "deny", "require_parameters": False},
+    {"quantizations": ["fp8"], "allow_fallbacks": False, "data_collection": "deny", "require_parameters": "yes"},
 ])
 def test_openrouter_routing_may_not_be_loosened(routing):
     with pytest.raises(ValueError, match="D24"):
@@ -418,6 +422,124 @@ def test_modal_arm_run_records_cold_start_cost_and_columns(monkeypatch, clip, tm
     assert cost["usd_per_gpu_second"] == 0.0002 and cost["rate_date"] == "2026-12-01" and cost["windows"] == 2
     assert cost["gpu_seconds"] == pytest.approx(cost["cold_start_seconds"] + cost["run_seconds"], abs=0.15)
     assert cost["cold_start_seconds"] >= 0 and cost["total_usd"] >= 0
+
+
+# --- full precision on Modal (vLLM, D26) ------------------------------------------------------------------------------
+
+VLLM_URL = "https://v.modal.run/v1"
+SNAPSHOT = f"/weights/Qwen3.6-35B-A3B/{eb.VLLM_REVISION}"
+
+
+def vllm_models(model=eb.VLLM_MODEL, root=SNAPSHOT, length=8192):
+    return httpx.Response(200, json={"object": "list", "data": [{"id": model, "root": root, "max_model_len": length}]})
+
+
+def vllm_gets(probes, models=None):
+    def get(request):
+        probes.append((request.url.path, request.headers.get("authorization")))
+        if request.url.path == "/health":
+            return httpx.Response(200)
+        if request.url.path == "/version":
+            return httpx.Response(200, json={"version": "0.34.0"})
+        return models or vllm_models()
+
+    return get
+
+
+def vllm_args(clip, out, *more):
+    return ["--clip", clip, "--out-dir", out, "--arm", "modal_bf16", "--backend", "modal_vllm", "--base-url", VLLM_URL,
+            "--gpu-usd-per-second", "0.001261", *more]
+
+
+def test_vllm_arm_sends_the_app_request_and_records_bf16_revision_and_cost(monkeypatch, clip, tmp_path):
+    monkeypatch.setenv("MODAL_LLAMA_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("MODAL_LLAMA_BASE_URL", "https://llama.modal.run/v1")  # the other deployment: not used here
+    app = FakeAppClient()
+    monkeypatch.setattr(llm, "llm_client", app)
+    assert run_main(monkeypatch, "--clip", clip, "--out-dir", tmp_path / "plain") == 0
+    bodies, probes = [], []
+
+    def chat(request):
+        assert str(request.url) == VLLM_URL + "/chat/completions"
+        assert request.headers["authorization"] == f"Bearer {FAKE_KEY}"
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=completion(provider=None, cost=None, model=eb.VLLM_MODEL))
+
+    mock_sdk(monkeypatch, chat)
+    mock_get(monkeypatch, vllm_gets(probes))
+    assert run_main(monkeypatch, *vllm_args(clip, tmp_path / "out", "--rate-date", "2026-12-01")) == 0
+
+    assert len(bodies) == len(app.requests) == 2
+    for body, plain in zip(bodies, app.requests):  # the app's own request; only the served model's name differs
+        sent = {k: v for k, v in plain.items() if k != "extra_body"}
+        sent.update(plain["extra_body"], model=eb.VLLM_MODEL)
+        assert body == sent
+        assert body["chat_template_kwargs"] == {"enable_thinking": False} and body["response_format"] == llm.response_format()
+    assert [p for p, _ in probes] == ["/health", "/v1/models", "/version"]
+    assert {a for _, a in probes} == {f"Bearer {FAKE_KEY}"}
+    _, rows, stats = outputs(tmp_path / "out")
+    assert {tuple(r[f] for f in eb.ARM_FIELDS) for r in rows} == {
+        ("modal_bf16", "modal_vllm", "Qwen/Qwen3.6-35B-A3B", "Modal H200, vLLM", "bf16@345d467b11", "abc1234567")}
+    arm = stats["arm"]
+    assert arm["revision"] == "345d467b117d1fd5eda9b879a5988de9ae5f47a7" and arm["server"]["server_version"] == "0.34.0"
+    assert arm["server"]["root"] == SNAPSHOT and arm["server"]["max_model_len"] == 8192
+    cost = arm["cost"]
+    assert cost["usd_per_gpu_second"] == 0.001261 and cost["rate_date"] == "2026-12-01" and cost["windows"] == 2
+    assert cost["total_usd"] == pytest.approx((cost["cold_start_seconds"] + cost["run_seconds"]) * 0.001261, abs=2e-4)
+    assert FAKE_KEY not in "".join(p.read_text(encoding="utf-8-sig") for p in (tmp_path / "out").iterdir())
+
+
+@pytest.mark.parametrize("models,message", [
+    (dict(model="Qwen/Qwen3.6-27B"), "needs that model"),
+    (dict(root="/weights/Qwen3.6-35B-A3B/main"), "not revision"),
+    (dict(root=None), "not revision"),
+    (dict(length=16384), "not 8192"),
+])
+def test_vllm_arm_refuses_another_server_before_any_call(monkeypatch, clip, tmp_path, models, message):
+    monkeypatch.setenv("MODAL_LLAMA_API_KEY", FAKE_KEY)
+    mock_sdk(monkeypatch, lambda request: pytest.fail("nothing may be sent to the wrong server"))
+    mock_get(monkeypatch, vllm_gets([], vllm_models(**models)))
+    with pytest.raises(SystemExit, match=message):
+        run_main(monkeypatch, *vllm_args(clip, tmp_path / "out"))
+    assert not (tmp_path / "out").exists()
+
+
+def test_vllm_arm_never_sends_a_request_without_the_schema(monkeypatch, clip, tmp_path):
+    monkeypatch.setenv("MODAL_LLAMA_API_KEY", FAKE_KEY)
+    bodies = []
+
+    def chat(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(400, json={"error": {"message": "bad request"}})
+
+    mock_sdk(monkeypatch, chat)
+    mock_get(monkeypatch, vllm_gets([]))
+    assert run_main(monkeypatch, *vllm_args(clip, tmp_path / "out")) == 0
+    assert bodies and all("response_format" in body for body in bodies)
+    _, rows, stats = outputs(tmp_path / "out")
+    arm = stats["arm"]
+    assert rows == [] and len(arm["failed_windows"]) == 2 and arm["calls_without_schema"] == 0
+    assert any(c.get("status") == 400 for c in arm["calls"])
+    assert any("without the JSON schema" in c.get("error", "") for c in arm["calls"])
+
+
+def test_vllm_backend_defaults_and_requirements():
+    spec = eb.resolve_backend("modal_vllm", base_url=VLLM_URL + "/", env=lambda name: pytest.fail("not needed"))
+    assert (spec.base_url, spec.model, spec.api_key_env, spec.extra_body, spec.drop_body_keys, spec.require_schema) == (
+        VLLM_URL, "Qwen/Qwen3.6-35B-A3B", "MODAL_LLAMA_API_KEY", {}, (), True)
+    with pytest.raises(ValueError, match="--base-url"):
+        eb.resolve_backend("modal_vllm", env={"MODAL_LLAMA_BASE_URL": "https://llama/v1"}.get)
+    with pytest.raises(ValueError, match="--gpu-usd-per-second"):
+        eb.ArmRun("v", spec, "c")
+    assert eb.resolve_backend("modal_vllm", dry_run=True).base_url == "<vLLM endpoint>/v1"
+    assert not eb.resolve_backend("modal", base_url="https://a/v1").require_schema
+
+
+def test_gpu_price_is_refused_for_backends_without_a_gpu_bill(monkeypatch, clip, tmp_path, capsys):
+    for flag in ("--gpu-usd-per-second", "--l4-usd-per-second"):
+        assert run_main(monkeypatch, "--clip", clip, "--out-dir", tmp_path / "out", "--arm", "a", flag, "0.1") == 2
+        assert "modal_vllm" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
 
 
 # --- dry run ----------------------------------------------------------------------------------------------------------

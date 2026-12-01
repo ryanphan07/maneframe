@@ -8,7 +8,7 @@ From the repo root:
     modal app stop maneframe-llama                                                  # after the runs
 Setup (docs/MANUAL_CHECKS.md, MC-13): `pip install -r backend/requirements-cloud.txt`, a Modal token, the two model
 files in the Volume, and a Modal secret holding LLAMA_API_KEY (llama-server then refuses requests without it).
-The eval run: eval_commentary.py --backend modal --arm <name> --l4-usd-per-second <price>.
+The eval run: eval_commentary.py --backend modal --arm <name> --gpu-usd-per-second <L4 price>.
 """
 import argparse
 import json
@@ -33,10 +33,12 @@ MMPROJ_FILE = "mmproj-Qwen3.6-35B-F16.gguf"
 LLAMA_TAG = "b10679"  # the llama.cpp build used on the PC (docs/BENCHMARKS.md)
 BASE_IMAGE = "nvidia/cuda:12.4.0-devel-ubuntu22.04"
 PYTHON_VERSION = "3.12"
+CUDA_ARCH = "89"  # build the CUDA kernels for the L4 (sm_89) only
 APT_PACKAGES = ["git", "build-essential", "cmake", "libcurl4-openssl-dev", "libssl-dev"]
 BUILD_COMMANDS = [
     f"git clone --depth 1 --branch {LLAMA_TAG} https://github.com/ggml-org/llama.cpp /llama.cpp",
-    "cmake -S /llama.cpp -B /llama.cpp/build -DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release",
+    "cmake -S /llama.cpp -B /llama.cpp/build -DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release "
+    f"-DCMAKE_CUDA_ARCHITECTURES={CUDA_ARCH}",
     "cmake --build /llama.cpp/build --config Release --target llama-server -j 8",
 ]
 SERVER_BIN = "/llama.cpp/build/bin/llama-server"

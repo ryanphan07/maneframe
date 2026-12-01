@@ -10,9 +10,9 @@ Fill in the rating column (any number, e.g. 1-5) by hand, then:
 prints the mean rating per prompt_hash and style over the rated rows (all of eval/results when no file is given).
 `--arm NAME` makes an arm run (scripts/eval_backends.py): each row also gets arm, backend, model_id, provider,
 quantization and commit, and the stats file gets an "arm" block with one record per call. `--backend local` (default)
-uses the app's LLM server and request as they are (an arm run needs it to serve the 35B Q3 GGUF); `modal` and
-`openrouter` send the same frames and prompts to the cloud (only clips cleared for sharing; --dry-run prints what would
-be sent). Without --arm nothing differs from a plain run.
+uses the app's LLM server and request as they are (an arm run needs it to serve the 35B Q3 GGUF); `modal`,
+`modal_vllm` and `openrouter` send the same frames and prompts to the cloud (only clips cleared for sharing; --dry-run
+prints what would be sent). The Modal backends need --gpu-usd-per-second. Without --arm nothing differs from a plain run.
 prompt_hash identifies the full system prompt (base, glossary, examples, style), so editing a prompt file starts a new group.
 """
 import argparse
@@ -396,11 +396,11 @@ def report_arm() -> None:
 
 def check_arm_args(args: argparse.Namespace) -> Optional[str]:
     """Why the backend arguments cannot be used together, or None."""
-    overrides = [args.base_url, args.model, args.api_key_env, args.extra_body, args.l4_usd_per_second, args.rate_date]
+    overrides = [args.base_url, args.model, args.api_key_env, args.extra_body, args.gpu_usd_per_second, args.rate_date]
     if not args.arm and not args.dry_run and (args.backend != "local" or any(v is not None for v in overrides)):
         return "--backend, --base-url, --model, --api-key-env, --extra-body and the rate options need --arm NAME"
-    if args.l4_usd_per_second is not None and args.backend != "modal":
-        return "--l4-usd-per-second is for --backend modal"
+    if args.gpu_usd_per_second is not None and args.backend not in eval_backends.MODAL_BACKENDS:
+        return "--gpu-usd-per-second (--l4-usd-per-second) is for --backend modal or modal_vllm"
     return None
 
 
@@ -425,7 +425,7 @@ def main() -> int:
     parser.add_argument("--model", help="eval only: model id to send (overrides the backend's)")
     parser.add_argument("--api-key-env", help="eval only: name of the variable that holds the API key (never the key itself)")
     parser.add_argument("--extra-body", help="eval only: JSON object merged into the request's extra body")
-    parser.add_argument("--l4-usd-per-second", type=float, help="modal: L4 price per second from Modal's pricing page (required)")
+    parser.add_argument("--gpu-usd-per-second", "--l4-usd-per-second", dest="gpu_usd_per_second", type=float, help="modal, modal_vllm: the GPU's price per second from Modal's pricing page (required)")
     parser.add_argument("--rate-date", help="modal: date the price was read (default: today)")
     parser.add_argument("--dry-run", action="store_true", help="print what this backend would be sent; no network, no key, nothing written")
     args = parser.parse_args()
@@ -474,7 +474,7 @@ def main() -> int:
                 print(eval_backends.format_plan(eval_backends.request_plan(spec, clips, args.prepared_dir, styles[0])))
                 return 0
             ARM = eval_backends.ArmRun(
-                args.arm, spec, eval_backends.git_commit(), args.l4_usd_per_second, args.rate_date)
+                args.arm, spec, eval_backends.git_commit(), args.gpu_usd_per_second, args.rate_date)
         except ValueError as exc:
             print(exc, file=sys.stderr)
             return 2
