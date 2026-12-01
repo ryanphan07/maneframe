@@ -277,4 +277,5 @@ Portable zip built from the s59 branch (llama-server b10679 Vulkan, `-c 8192 -np
 - One-time weight download (Modal CPU function, 8 cores, 16 GiB, no GPU): 26 shards, 71,903,776,776 bytes in 247.5 s.
 - Modal L4 arm (llama-server, UD-Q3_K_XL): not run, the image build failed; no time or cost.
 - Billed by Modal (`modal billing summary`, month to date, read 2026-12-01 11:31 UTC, after the last app stopped; may still lag): metered $0.91 (deployed apps $0.66, ephemeral apps $0.13, network egress $0.13), credits -$0.78, egress allowance -$0.13, billed $0.00.
+- Read again at 11:39 UTC: metered $0.81 (deployed apps $0.56, ephemeral apps $0.11, network egress $0.13), credits -$0.68, egress allowance -$0.13, billed $0.00. The two reads differ, so neither is final. No billed figure per arm was available: the per-app report showed only the 10:00 UTC hour.
 - `modal billing report --show-resources`, hour from 10:00 UTC (the download run): network egress $0.12611272, CPU $0.03405842, memory $0.00957273.
