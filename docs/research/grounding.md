@@ -429,7 +429,7 @@ All 117 four-frame lines of `pool_s53` were judged from strips of the original c
 
 # Session 62: rubric v4 and a fresh judge check (D23)
 
-Question: does a judge made of fresh Claude Code subagents applying rubric v4 (`rubric_v4.md`) agree with the owner on lines the owner has not rated for grounding? The deciding number is D22's, on pass A against the owner on the 60 fresh lines. Owner ratings pending (MC-12).
+Question: does a judge made of fresh Claude Code subagents applying rubric v4 (`rubric_v4.md`) agree with the owner on lines the owner has not rated for grounding? The deciding number is D22's, on pass A against the owner on the 60 fresh lines. Result (MC-12, recorded 2026-12-01, D25): kappa 0.34, bootstrap 95% interval 0.11 to 0.55, D22's fix band.
 
 ## Method
 - Fresh sample: `eval/judge_check_s62.csv` (same columns as s61), 60 lines, seed 62, 4 per clip x rubric v3 verdict, no short cell. Left out of the 830 unique lines: the 60 s61 lines (by clip and text) and the 117 session 53 four-frame lines (arms f1, f2), 168 in all (9 are both), leaving 662. Running `sample` again reproduces both sample files. 4 of the fresh lines were on an owner humor sheet the owner rated (1 on pool_s38, 3 on pool_s40): rated for humor, not for grounding.
@@ -527,3 +527,31 @@ Same-family options, by provider:
 | qwen3.8-2.4t-a95b | Qwen/Qwen3.8-2.4T-A95B | no | - | - | - | - | fireworks, alibaba, venice |
 
 Whether the `:batch` variants answer the ordinary chat endpoint was not checked. To run the choice, pass `--model <id>` and, for another precision, `--extra-body` with a full `provider` object; in Windows PowerShell 5.1 the inner quotes need a backslash: `--extra-body '{\"provider\":{\"quantizations\":[\"fp8\"],\"allow_fallbacks\":false,\"data_collection\":\"deny\"}}'`. With more than one provider matching, calls of one run can be served by different providers (recorded per line).
+
+# Session 64: Burst 2 runs and the owner rating pool
+
+Date 2026-12-01. Rated by the owner, without the LLM judge (D25, D26). No grounded numbers yet: the pool is unrated (MC-14).
+
+## Method
+- Same path as Session 63: `eval_commentary.py --arm`, the 5-clip set (20 windows), prepared copies, hype (prompt hash 5d0d5557), 6 frames per window, 2 runs per arm, one request at a time. All runs from commit `ddbeaf1925`, clean tree.
+- `base_local`: llama-server b10679 (Vulkan) on the development PC, Qwen3.6-35B-A3B UD-Q3_K_XL, `-c 8192 -np 1 -ngl 99`, port 8090.
+- `modal_bf16` (backend `modal_vllm`, `scripts/cloud/modal_vllm.py`): Qwen/Qwen3.6-35B-A3B, `--dtype bfloat16`, revision `345d467b117d1fd5eda9b879a5988de9ae5f47a7`, `--max-model-len 8192`, vLLM 0.34.0 (torch 2.14.0, transformers 5.22.2) on one H200. The arm starts only if `/v1/models` names that model, a path with that revision, and length 8192. First deploy attempt of 3.
+- The request is the app's, with `chat_template_kwargs` and `response_format`; only the model name differs (vLLM answers to the served name). All 40 calls of each arm were sent with the JSON schema.
+- Sampling the app does not set comes from each server: both use top_k 20 and top_p 0.95 (llama-server `/props`; vLLM's log, from the model's `generation_config.json`). llama-server also applies min_p 0.05; vLLM's log lists no min_p. Image preprocessing and the schema engine also differ (D26: a bf16 result mixes in the serving stack).
+- Access: the llama-server key protects the vLLM server too. vLLM 0.34.0's own `--api-key` check guards only some path prefixes (`/v1`, `/v2`, `/inference`, `/cohere`), so the deployment uses its own middleware: every path except `/health` needs the key. Checked live: 401 without a key on `/v1/models`, `/v1/chat/completions`, `/version`, `/metrics`, `/invocations`, `/tokenize`, 401 with a wrong key, 200 on `/health`.
+- `modal_l4`: **did not run.** The image build failed on Modal (`cmake --build`): llama.cpp b10679 defaults `LLAMA_USE_PREBUILT_UI` to ON, that download of the web UI files returned an HTTP error, and `llama-ui-embed` failed. No GPU started, no request was sent. Not retried, as the brief stops a failed arm. `-DLLAMA_USE_PREBUILT_UI=OFF` is the candidate fix, untested.
+- No OpenRouter call.
+
+## Runs
+| arm | run | windows (failed) | lines | s/window mean (min to max) | prompt tokens | cold start s | GPU seconds | GPU cost, USD |
+|---|---|---|---|---|---|---|---|---|
+| base_local | 1 | 20 (0) | 59 | 44.8 (35.6 to 79.8) | 5345 to 6337 | - | - | - |
+| base_local | 2 | 20 (0) | 60 | 47.6 (39.8 to 69.4) | 5359 to 6334 | - | - | - |
+| modal_l4 | - | not run | - | - | - | - | - | - |
+| modal_bf16 | 1 | 20 (0) | 59 | 2.7 (1.6 to 10.5) | 5319 to 6333 | 236.1 | 310.1 | 0.390989 |
+| modal_bf16 | 2 | 20 (0) | 60 | 2.6 (1.8 to 5.1) | 5335 to 6318 | 0.5 (warm) | 73.1 | 0.09223 |
+
+GPU cost is measured seconds (cold start plus time to the last reply) times $0.001261 per H200 second (Modal's pricing page, 2026-12-01). It leaves out idle time before the app was stopped, CPU and memory. Billed figures are in `docs/BENCHMARKS.md`. Times are not a user's speed and not part of the rule (D21, D25).
+
+## Rating pool
+`python backend/scripts/owner_pool.py make --clip-dir <prepared folder>` wrote `logs/grounding/judge_check/s64/`: 60 lines, 30 per rated arm, 6 per clip, 3 from each of its 2 runs (seed 64), shuffled together; strips at t-1.5, t, t+1.5 from the prepared copies. The page and sheet hold sid, clip, t, text and strip; `key.csv` holds the arm. The page loaded all 60 lines and strips in headless Chromium with no errors. `owner_pool.py report` exits 1 until all 60 are rated.
