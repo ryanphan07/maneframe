@@ -176,3 +176,9 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Alternative considered: judging the s61 lines again with v4 (in-sample, so optimistic: reported, not deciding); a fresh sample of 40 (about 15 minutes less rating, but a wider interval that makes the trust band nearly unreachable); dropping the LLM judge now.
 - Why: on 12 of the 20 lines the judge called unclear the owner said yes, mostly stances and visible events; the judge also changed its own call on 22 of 90 re-judged lines. A self-contained rubric and independent passes target both; a fresh sample keeps the check honest.
 - Tradeoff: about another hour of owner rating; v4 leans toward yes when the frames fit, so v4 grounded rates are not comparable with v3's.
+
+### D24. Burst 2 judging and cloud arm setup
+- Decision: if the s62 check lands in the trust or caveat band, every Burst 2 arm (local baseline, Modal L4, OpenRouter full precision) is judged in one shuffled packet by two fresh subagent passes with the s62 setup (claude-sonnet-5-5, docs/research/judge_prompt_v4.txt, rubric v4); pass A decides, pass B is reported as judge noise. The local baseline is re-run from the same commit as the cloud arms rather than taken from older pools. The OpenRouter arm pins full-precision (bf16) providers with no fallback and data collection denied, and records the provider that served each call. Cloud code is eval-only (D21).
+- Alternative considered: pass A only (cheaper, judge noise unseen); counting a line grounded only when both passes say yes (filters flips, but that combined judge was never checked against the owner); reusing older pool lines as the baseline.
+- Why: past arm gaps were as small as 1 point, so the judge's own noise has to be visible next to the arm difference; a fresh baseline from the same commit removes prompt and code drift from the comparison.
+- Tradeoff: double the judge tokens; one more local run.

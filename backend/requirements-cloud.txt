@@ -1,0 +1,4 @@
+# Eval and training scripts that use cloud compute (DECISIONS D21). The app and CI do not need this file.
+# Install into the backend venv: backend\venv\Scripts\python -m pip install -r backend\requirements-cloud.txt
+-r requirements.txt
+modal>=1.0,<2

@@ -8,6 +8,11 @@ Pass --prepared-dir <folder> to run the clips through the app's prepare step fir
 Fill in the rating column (any number, e.g. 1-5) by hand, then:
     python scripts/eval_commentary.py --summarize [file.csv ...]
 prints the mean rating per prompt_hash and style over the rated rows (all of eval/results when no file is given).
+`--arm NAME` makes an arm run (scripts/eval_backends.py): each row also gets arm, backend, model_id, provider,
+quantization and commit, and the stats file gets an "arm" block with one record per call. `--backend local` (default)
+uses the app's LLM server and request as they are (an arm run needs it to serve the 35B Q3 GGUF); `modal` and
+`openrouter` send the same frames and prompts to the cloud (only clips cleared for sharing; --dry-run prints what would
+be sent). Without --arm nothing differs from a plain run.
 prompt_hash identifies the full system prompt (base, glossary, examples, style), so editing a prompt file starts a new group.
 """
 import argparse
@@ -28,6 +33,7 @@ REPO_DIR = BACKEND_DIR.parent
 sys.path.insert(0, str(BACKEND_DIR))
 sys.path.insert(0, str(BACKEND_DIR / "scripts"))
 
+import eval_backends  # noqa: E402
 import term_file  # noqa: E402
 
 CLIPS_FILE = REPO_DIR / "eval" / "clips.txt"
@@ -223,6 +229,7 @@ class Rotation:
 
 
 ROTATION: Optional[Rotation] = None
+ARM: Optional[eval_backends.ArmRun] = None  # set only for an arm run (--arm)
 
 
 def install_rotation(rotation: Rotation) -> None:
@@ -282,6 +289,7 @@ async def eval_clip(clip: str, style: str, prompt_hash: str, max_windows: Option
         if ROTATION is not None:
             print("    " + ROTATION.next_window(Path(clip).name, i + 1)[len(term_file.OPTIONS_PREFIX):], flush=True)
         n_calls = len(STATS_LOG)
+        n_arm = len(ARM.calls) if ARM is not None else 0
         began = time.monotonic()
         try:
             if use_facts:
@@ -289,8 +297,10 @@ async def eval_clip(clip: str, style: str, prompt_hash: str, max_windows: Option
             else:
                 result = await commentary.analyze_window_with_retry(path, start, end, box, context, label, style)
         except Exception as exc:
-            if commentary.is_unreachable(exc):
+            if commentary.is_unreachable(exc) or (ARM is not None and ARM.is_fatal(exc)):
                 raise
+            if ARM is not None:
+                ARM.failed_windows.append({"clip": Path(clip).name, "window": i + 1, "error": f"{type(exc).__name__}: {str(exc)[:500]}"})
             if ROTATION is not None:
                 ROTATION.finish_window([])
             print(f"  {label} failed ({type(exc).__name__}: {exc}); no rows for it", file=sys.stderr)
@@ -304,10 +314,11 @@ async def eval_clip(clip: str, style: str, prompt_hash: str, max_windows: Option
         context.update(result)
         if ROTATION is not None:
             ROTATION.finish_window([q["text"] for q in result.quips])
+        arm_fields = ARM.row_fields(n_arm) if ARM is not None else {}
         for quip in result.quips:
             rows.append({
                 "clip": Path(clip).name, "window": i + 1, "t": round(quip["timestamp"], 2), "style": style,
-                "prompt_hash": prompt_hash, "text": quip["text"], "rating": "",
+                "prompt_hash": prompt_hash, "text": quip["text"], "rating": "", **arm_fields,
             })
     return rows
 
@@ -319,33 +330,78 @@ async def run_eval(clips: List[str], styles: List[str], max_windows: Optional[in
     for style in styles:
         if style not in known:
             raise SystemExit(f"Unknown style {style!r}. Choose from: {', '.join(known)}")
+    if ARM is not None:
+        if prepared_dir is not None:  # convert before the server is woken, so no rented GPU waits for ffmpeg
+            ready = []
+            for clip in clips:
+                print(f"  preparing {Path(clip).name}", flush=True)
+                ready.append(await prepare_clip(clip, prepared_dir))
+            clips, prepared_dir = ready, None
+        ARM.start()
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{datetime.datetime.now():%Y%m%d-%H%M%S}.csv"
     total = 0
     window_log: List[Dict[str, object]] = []
-    with open(out, "w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDS)
-        writer.writeheader()
-        for clip in clips:
-            if prepared_dir is not None:
-                print(f"  preparing {Path(clip).name}", flush=True)
-                clip = await prepare_clip(clip, prepared_dir)
-            for style in styles:
-                rows = await eval_clip(clip, style, llm.prompt_hash(style), max_windows, use_facts, window_log)
-                writer.writerows(rows)
-                f.flush()  # a long run that dies late keeps what it already got
-                total += len(rows)
-    from app.config import settings
 
-    secs = [w["seconds"] for w in window_log]
-    stats = {
-        "frames_per_window": settings.FRAMES_PER_WINDOW, "frame_width": settings.FRAME_WIDTH, "facts": use_facts,
-        "rotate_terms": {"seed": ROTATION.seed, "picks": ROTATION.log} if ROTATION else None,
-        "seconds_per_window": round(sum(secs) / len(secs), 1) if secs else None, "windows": window_log, "calls": STATS_LOG,
-    }
-    out.with_suffix(".stats.json").write_text(json.dumps(stats, indent=1), encoding="utf-8")
-    print(f"Wrote {total} quips to {out}; {stats['seconds_per_window']} s per window")
+    def write_stats(complete: bool) -> Optional[float]:
+        from app.config import settings
+
+        secs = [w["seconds"] for w in window_log]
+        stats = {
+            "frames_per_window": settings.FRAMES_PER_WINDOW, "frame_width": settings.FRAME_WIDTH, "facts": use_facts,
+            "rotate_terms": {"seed": ROTATION.seed, "picks": ROTATION.log} if ROTATION else None,
+            "seconds_per_window": round(sum(secs) / len(secs), 1) if secs else None, "windows": window_log, "calls": STATS_LOG,
+        }
+        if ARM is not None:
+            stats["arm"] = ARM.summary(secs, complete)
+        out.with_suffix(".stats.json").write_text(json.dumps(stats, indent=1), encoding="utf-8")
+        return stats["seconds_per_window"]
+
+    complete = False
+    try:
+        with open(out, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=FIELDS + (eval_backends.ARM_FIELDS if ARM is not None else []))
+            writer.writeheader()
+            for clip in clips:
+                if prepared_dir is not None:
+                    print(f"  preparing {Path(clip).name}", flush=True)
+                    clip = await prepare_clip(clip, prepared_dir)
+                for style in styles:
+                    rows = await eval_clip(clip, style, llm.prompt_hash(style), max_windows, use_facts, window_log)
+                    writer.writerows(rows)
+                    f.flush()  # a long run that dies late keeps what it already got
+                    total += len(rows)
+        complete = True
+    finally:
+        if ARM is not None and not complete:
+            write_stats(False)  # calls already made (and paid for) stay on record
+    per_window = write_stats(True)
+    print(f"Wrote {total} quips to {out}; {per_window} s per window")
+    if ARM is not None:
+        report_arm()
     return out
+
+
+def report_arm() -> None:
+    """Warnings and the returned cost after an arm run."""
+    if ARM.failed_windows:
+        print(f"WARNING: {len(ARM.failed_windows)} windows have no lines (see failed_windows in the stats file)")
+    dropped = sum(1 for c in ARM.calls if c.get("ok") and not c.get("schema_sent"))
+    if dropped:
+        print(f"WARNING: {dropped} calls went without the JSON schema (the server rejected it)")
+    if ARM.spec.name == "openrouter":
+        providers = sorted({c["provider"] for c in ARM.calls if c.get("provider")})
+        print(f"Providers: {providers}; cost: {eval_backends.api_cost(ARM.calls)}")
+
+
+def check_arm_args(args: argparse.Namespace) -> Optional[str]:
+    """Why the backend arguments cannot be used together, or None."""
+    overrides = [args.base_url, args.model, args.api_key_env, args.extra_body, args.l4_usd_per_second, args.rate_date]
+    if not args.arm and not args.dry_run and (args.backend != "local" or any(v is not None for v in overrides)):
+        return "--backend, --base-url, --model, --api-key-env, --extra-body and the rate options need --arm NAME"
+    if args.l4_usd_per_second is not None and args.backend != "modal":
+        return "--l4-usd-per-second is for --backend modal"
+    return None
 
 
 def main() -> int:
@@ -363,6 +419,15 @@ def main() -> int:
     parser.add_argument("--seed", type=int, help="seed for --rotate-terms (default: random; recorded in stats.json)")
     parser.add_argument("--out-dir", type=Path, default=RESULTS_DIR)
     parser.add_argument("--summarize", nargs="*", type=Path, metavar="CSV", help="print mean rating per prompt_hash and style")
+    parser.add_argument("--arm", help="arm run: record this arm name, backend, model, provider, quantization and commit on every line")
+    parser.add_argument("--backend", choices=eval_backends.BACKENDS, default="local", help="eval only: where the LLM calls go (default: the app's server)")
+    parser.add_argument("--base-url", help="eval only: OpenAI-compatible base URL ending in /v1 (overrides the backend's)")
+    parser.add_argument("--model", help="eval only: model id to send (overrides the backend's)")
+    parser.add_argument("--api-key-env", help="eval only: name of the variable that holds the API key (never the key itself)")
+    parser.add_argument("--extra-body", help="eval only: JSON object merged into the request's extra body")
+    parser.add_argument("--l4-usd-per-second", type=float, help="modal: L4 price per second from Modal's pricing page (required)")
+    parser.add_argument("--rate-date", help="modal: date the price was read (default: today)")
+    parser.add_argument("--dry-run", action="store_true", help="print what this backend would be sent; no network, no key, nothing written")
     args = parser.parse_args()
 
     if args.summarize is not None:
@@ -380,6 +445,10 @@ def main() -> int:
         return 2
     from app.config import settings
 
+    problem = check_arm_args(args)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
     if args.frames:
         settings.FRAMES_PER_WINDOW = args.frames
     if args.frame_width:
@@ -395,6 +464,21 @@ def main() -> int:
     logging.getLogger("maneframe.llm").addHandler(UsageHandler())
     logging.getLogger("maneframe.llm").setLevel(logging.INFO)
     styles = [s.strip() for s in args.styles.split(",") if s.strip()]
+    if args.arm or args.dry_run:
+        global ARM
+        try:
+            body = json.loads(args.extra_body) if args.extra_body is not None else None
+            spec = eval_backends.resolve_backend(
+                args.backend, args.base_url, args.model, args.api_key_env, body, dry_run=args.dry_run)
+            if args.dry_run:
+                print(eval_backends.format_plan(eval_backends.request_plan(spec, clips, args.prepared_dir, styles[0])))
+                return 0
+            ARM = eval_backends.ArmRun(
+                args.arm, spec, eval_backends.git_commit(), args.l4_usd_per_second, args.rate_date)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        ARM.install()
     asyncio.run(run_eval(clips, styles, args.max_windows, args.out_dir, args.prepared_dir, args.facts))
     return 0
 
