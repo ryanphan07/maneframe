@@ -62,6 +62,8 @@ def test_modal_app_asks_for_one_l4_with_the_volume_and_secret(monkeypatch):
     assert calls["App"][1] == "maneframe-llama"
     assert calls["from_registry"][1:] == (module.BASE_IMAGE, {"add_python": "3.12"})
     assert any("--branch b10679" in c for c in calls["run_commands"][1])
+    (configure,) = [c for c in calls["run_commands"][1] if "-DGGML_CUDA=ON" in c]
+    assert "-DCMAKE_CUDA_ARCHITECTURES=89" in configure.split()  # the L4 only
     assert calls["function"][1] == {
         "gpu": "L4", "volumes": {"/models": "volume:maneframe-models"}, "secrets": ["secret:maneframe-llama-key"],
         "timeout": 3600, "scaledown_window": 120, "max_containers": 1,

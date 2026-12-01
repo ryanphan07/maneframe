@@ -1,4 +1,5 @@
-"""Backend choice for scripts/eval_commentary.py (eval only, DECISIONS D21 and D24): local (default), modal, openrouter.
+"""Backend choice for scripts/eval_commentary.py (eval only, DECISIONS D21, D24 to D26): local (default), modal
+(llama-server on an L4), modal_vllm (full precision on an H200, scripts/cloud/modal_vllm.py), openrouter.
 
 Nothing in backend/app imports this. An arm run (`eval_commentary.py --arm NAME`) wraps the LLM client of the eval
 process in RecordingClient, which applies the backend's overrides (base URL, model id, API key env var, extra request
@@ -22,16 +23,26 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_DIR = BACKEND_DIR.parent
 ENV_FILE = BACKEND_DIR / ".env"
 
-BACKENDS = ("local", "modal", "openrouter")
+BACKENDS = ("local", "modal", "modal_vllm", "openrouter")
+MODAL_BACKENDS = ("modal", "modal_vllm")  # billed per GPU second
 ARM_FIELDS = ["arm", "backend", "model_id", "provider", "quantization", "commit"]
 LLAMA_GGUF = "Qwen3.6-35B-A3B-UD-Q3_K_XL"  # the model both llama-server arms (local and Modal) must serve
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_MODEL = "qwen/qwen3.6-35b-a3b"
-OPENROUTER_ROUTING = {"quantizations": ["bf16"], "allow_fallbacks": False, "data_collection": "deny"}
+OPENROUTER_ROUTING = {  # D25
+    "quantizations": ["fp8"], "allow_fallbacks": False, "data_collection": "deny", "require_parameters": True,
+}
+VLLM_MODEL = "Qwen/Qwen3.6-35B-A3B"  # the Hugging Face id the vLLM server (D26) must report
+VLLM_REVISION = "345d467b117d1fd5eda9b879a5988de9ae5f47a7"  # main on 2026-12-01; as in cloud/modal_vllm.py
+VLLM_CTX = 8192  # as the llama-server arms
+VLLM_READY_TIMEOUT = 1800.0  # seconds: about 72 GB of weights are loaded on a cold start
+LLAMA_READY_TIMEOUT = 900.0
 OPENROUTER_KEY_ENV = "OPENROUTER_API_KEY"
 MODAL_KEY_ENV = "MODAL_LLAMA_API_KEY"
 MODAL_URL_ENV = "MODAL_LLAMA_BASE_URL"
-LOCAL_PROVIDERS = {"local": "llama-server, this PC", "modal": "Modal L4, llama-server"}
+LOCAL_PROVIDERS = {
+    "local": "llama-server, this PC", "modal": "Modal L4, llama-server", "modal_vllm": "Modal H200, vLLM",
+}
 FATAL_STATUSES = (401, 402, 403, 404)  # bad key, no credit, refused, no such model or endpoint: retrying cannot help
 COST_NOTE = (
     "GPU seconds are measured by this script: cold start (first health request to ready) plus the time from ready to "
@@ -48,6 +59,7 @@ class BackendSpec:
     extra_body: Dict[str, Any] = field(default_factory=dict)  # merged over the app's extra_body, key by key
     drop_body_keys: Tuple[str, ...] = ()  # keys of the app's extra_body that are not sent
     own_client: bool = False  # False: wrap the app's client as it is
+    require_schema: bool = False  # True: a request without the app's JSON schema is not sent
 
     def merged_extra_body(self, app_body: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         body = {k: v for k, v in (app_body or {}).items() if k not in self.drop_body_keys}
@@ -86,13 +98,20 @@ def resolve_backend(
     if name == "local":
         spec = BackendSpec(name, base_url or settings.LLM_BASE_URL, model, api_key_env, dict(extra_body or {}),
                            own_client=bool(base_url or api_key_env))
-    elif name == "modal":
-        url = base_url or env(MODAL_URL_ENV) or ("<" + MODAL_URL_ENV + ">/v1" if dry_run else None)
+    elif name in MODAL_BACKENDS:
+        if name == "modal":
+            url = base_url or env(MODAL_URL_ENV) or ("<" + MODAL_URL_ENV + ">/v1" if dry_run else None)
+            hint = f" (or {MODAL_URL_ENV} in backend/.env)"
+        else:  # its own deployment: the llama-server URL in .env is never used for it
+            url = base_url or ("<vLLM endpoint>/v1" if dry_run else None)
+            hint = ""
+            model = model or VLLM_MODEL  # vLLM answers only to the name it serves
         if not url:
-            raise ValueError(f"The modal backend needs --base-url (or {MODAL_URL_ENV} in backend/.env), ending in /v1")
+            raise ValueError(f"The {name} backend needs --base-url{hint}, ending in /v1")
         if not url.rstrip("/").endswith("/v1"):
             raise ValueError("The modal base URL must end in /v1")
-        spec = BackendSpec(name, url.rstrip("/"), model, api_key_env or MODAL_KEY_ENV, dict(extra_body or {}), own_client=True)
+        spec = BackendSpec(name, url.rstrip("/"), model, api_key_env or MODAL_KEY_ENV, dict(extra_body or {}),
+                           own_client=True, require_schema=name == "modal_vllm")
     else:
         body: Dict[str, Any] = {
             "provider": dict(OPENROUTER_ROUTING),
@@ -102,10 +121,11 @@ def resolve_backend(
         body.update(extra_body or {})
         routing = body.get("provider")
         if not isinstance(routing, dict) or not routing.get("quantizations") \
-                or routing.get("allow_fallbacks") is not False or routing.get("data_collection") != "deny":
+                or routing.get("allow_fallbacks") is not False or routing.get("data_collection") != "deny" \
+                or routing.get("require_parameters") is not True:
             raise ValueError(
-                "OpenRouter provider routing must pin quantizations, set allow_fallbacks false and data_collection "
-                "\"deny\" (DECISIONS D24)"
+                "OpenRouter provider routing must pin quantizations, set allow_fallbacks false, data_collection "
+                "\"deny\" and require_parameters true (DECISIONS D24 and D25)"
             )
         spec = BackendSpec(name, (base_url or OPENROUTER_BASE_URL).rstrip("/"), model or OPENROUTER_MODEL,
                            api_key_env or OPENROUTER_KEY_ENV, body, ("chat_template_kwargs",), own_client=True)
@@ -152,6 +172,10 @@ def call_record(response: Any, latency: float, request: Dict[str, Any]) -> Dict[
     }
 
 
+class SchemaRequired(Exception):
+    """The app's retry without the JSON schema, refused for a backend that must not be loosened."""
+
+
 class RecordingClient:
     """Stands in for llm.llm_client: applies a BackendSpec to each chat request and appends one record per call."""
 
@@ -164,6 +188,11 @@ class RecordingClient:
             kwargs["model"] = self.spec.model
         if self.spec.extra_body or self.spec.drop_body_keys:
             kwargs["extra_body"] = self.spec.merged_extra_body(kwargs.get("extra_body"))
+        if self.spec.require_schema and "response_format" not in kwargs:
+            error = "not sent: this arm does not send a request without the JSON schema"
+            self.log.append({"ok": False, "request_model": kwargs.get("model"), "latency_s": 0.0, "schema_sent": False,
+                             "status": None, "error": error})
+            raise SchemaRequired(error)
         began = self.clock()
         try:
             response = await self.inner.chat.completions.create(**kwargs)
@@ -217,8 +246,32 @@ def server_model_id(base_url: str, api_key: Optional[str], http: Any) -> str:
     return re.split(r"[\\/]", model)[-1]
 
 
+def vllm_server_info(base_url: str, api_key: Optional[str], http: Any) -> Dict[str, Any]:
+    """What the vLLM server says it serves: /v1/models (stops unless it is the pinned model, revision and length) and
+    /version."""
+    try:
+        response = http.get(base_url.rstrip("/") + "/models", headers=_auth(api_key))
+        response.raise_for_status()
+        entry = response.json()["data"][0]
+        model = entry["id"]
+    except Exception as exc:
+        raise SystemExit(f"No model list from the server ({type(exc).__name__}): is vLLM answering?")
+    root, length = str(entry.get("root") or ""), entry.get("max_model_len")
+    if model != VLLM_MODEL:
+        raise SystemExit(f"The server serves {model}, not {VLLM_MODEL}; this arm needs that model")
+    if VLLM_REVISION not in root:
+        raise SystemExit(f"The server loads {root or 'an unnamed path'}, not revision {VLLM_REVISION}")
+    if length != VLLM_CTX:
+        raise SystemExit(f"The server's maximum length is {length}, not {VLLM_CTX}")
+    try:
+        version = http.get(_server_root(base_url) + "/version", headers=_auth(api_key)).json().get("version")
+    except Exception:  # informative only
+        version = None
+    return {"model": model, "root": root, "max_model_len": length, "server_version": version}
+
+
 def modal_cost(rate: float, cold_start: float, run: float, window_seconds: List[float]) -> Dict[str, Any]:
-    """GPU cost of one run: measured seconds times the L4 price per second."""
+    """GPU cost of one run: measured seconds times the GPU's price per second."""
     total = sum(window_seconds)
     n = len(window_seconds)
     return {
@@ -255,8 +308,10 @@ class ArmRun:
         self, arm: str, spec: BackendSpec, commit: str, usd_per_second: Optional[float] = None,
         rate_date: Optional[str] = None, http: Any = None, clock: Callable[[], float] = time.monotonic,
     ):
-        if spec.name == "modal" and (usd_per_second is None or not usd_per_second > 0):
-            raise ValueError("The modal backend needs --l4-usd-per-second (Modal's pricing page, on the day of the run)")
+        if spec.name in MODAL_BACKENDS and (usd_per_second is None or not usd_per_second > 0):
+            raise ValueError(
+                f"The {spec.name} backend needs --gpu-usd-per-second (older name: --l4-usd-per-second), the GPU's price "
+                "on Modal's pricing page on the day of the run")
         self.arm, self.spec, self.commit, self.clock, self.http = arm, spec, commit, clock, http
         self.usd_per_second = usd_per_second
         self.rate_date = rate_date or datetime.date.today().isoformat()
@@ -267,6 +322,7 @@ class ArmRun:
         self.quantization = ""
         self.cold_start: Optional[float] = None
         self.ready_at: Optional[float] = None
+        self.server: Dict[str, Any] = {}  # what a vLLM server reported
 
     def install(self) -> None:
         """Point the eval process's LLM client at this backend."""
@@ -285,7 +341,7 @@ class ArmRun:
         llm.llm_client = RecordingClient(inner, self.spec, self.calls, self.clock)
 
     def start(self) -> None:
-        """Before the first window: wake a Modal server (timed apart), and check which model a llama-server serves."""
+        """Before the first window: wake a Modal server (timed apart), and check which model the server serves."""
         if self.spec.name == "openrouter":
             self.quantization = ",".join(self.spec.extra_body["provider"]["quantizations"])
         else:
@@ -294,14 +350,20 @@ class ArmRun:
                 import httpx
 
                 http = httpx.Client(timeout=600.0, follow_redirects=True)
-            if self.spec.name == "modal":
+            if self.spec.name in MODAL_BACKENDS:
                 print("  waiting for the Modal server", flush=True)
-                self.cold_start = wait_ready(self.spec.base_url, self.api_key, http, clock=self.clock)
+                timeout = VLLM_READY_TIMEOUT if self.spec.name == "modal_vllm" else LLAMA_READY_TIMEOUT
+                self.cold_start = wait_ready(self.spec.base_url, self.api_key, http, timeout=timeout, clock=self.clock)
                 print(f"  ready after {self.cold_start:.1f} s", flush=True)
-            self.model_id = server_model_id(self.spec.base_url, self.api_key, http)
-            if LLAMA_GGUF.lower() not in self.model_id.lower():
-                raise SystemExit(f"The server serves {self.model_id}, not {LLAMA_GGUF}; this arm needs that model")
-            self.quantization = quantization_of(self.model_id)
+            if self.spec.name == "modal_vllm":
+                self.server = vllm_server_info(self.spec.base_url, self.api_key, http)
+                self.model_id = self.server["model"]
+                self.quantization = f"bf16@{VLLM_REVISION[:10]}"  # the dtype is set by the deployment, not reported
+            else:
+                self.model_id = server_model_id(self.spec.base_url, self.api_key, http)
+                if LLAMA_GGUF.lower() not in self.model_id.lower():
+                    raise SystemExit(f"The server serves {self.model_id}, not {LLAMA_GGUF}; this arm needs that model")
+                self.quantization = quantization_of(self.model_id)
         self.ready_at = self.clock()
 
     def is_fatal(self, exc: BaseException) -> bool:
@@ -333,7 +395,9 @@ class ArmRun:
             "providers": sorted({c["provider"] for c in self.calls if c.get("provider")}),
             "calls": self.calls,
         }
-        if self.spec.name == "modal":
+        if self.spec.name == "modal_vllm":
+            out.update({"revision": VLLM_REVISION, "server": self.server})
+        if self.spec.name in MODAL_BACKENDS:
             run = self.clock() - self.ready_at if self.ready_at is not None else 0.0
             out["cost"] = {**modal_cost(self.usd_per_second, self.cold_start or 0.0, run, window_seconds), "rate_date": self.rate_date}
         elif self.spec.name == "openrouter":

@@ -261,3 +261,21 @@ Portable zip built from the s59 branch (llama-server b10679 Vulkan, `-c 8192 -np
 - `load_tensors: offloaded 41/41 layers to GPU` for the 35B with `-ngl 99` and without it (`-lv 5` runs of the zip's llama-server with the launcher's arguments; the default log level does not print this line). The automatic fit projected 15839 MiB of 23111 MiB free and changed nothing, so the placement is the same on this PC. Load to listening: 36 s with `-ngl 99`, 33 s without.
 - Design choice 1 rule: 92.2 s is 1.4% longer than 90.9 s (limit 10%), so the fallback was not built; D20 keeps the plain no-`-ngl` command. One job per setting, so differences of a few seconds are within run-to-run noise (the completion token counts differ).
 - The 9B being slower than the 35B here is the iGPU (completion length and prefill), as in earlier sessions.
+
+## 2026-12-01 (session 64: Burst 2 arms, local Q3 and Modal H200 bf16)
+`eval_commentary.py --arm`, 5-clip set (20 windows per run), hype, 6 frames, 896 px budget, 2 runs per arm, one request at a time, commit `ddbeaf1925`. Times are measured by the eval script on the development PC; for Modal they include the network. Source: each run's `stats.json` in `eval/results/s64base1`, `s64base2`, `s64bf16_1`, `s64bf16_2`.
+
+| Model, precision | Hardware, server | Run | s/window mean (min to max) | Cold start s | GPU seconds | GPU cost USD (per window) |
+|---|---|---|---|---|---|---|
+| Qwen3.6-35B-A3B UD-Q3_K_XL | dev PC, Radeon 860M, llama-server b10679 Vulkan, `-c 8192 -np 1 -ngl 99` | 1 | 44.8 (35.6 to 79.8) | - | - | - |
+| same | same | 2 | 47.6 (39.8 to 69.4) | - | - | - |
+| Qwen3.6-35B-A3B bf16, revision 345d467b11 | Modal H200 (us-east endpoint), vLLM 0.34.0 | 1 | 2.7 (1.6 to 10.5) | 236.1 | 310.1 | 0.390989 (0.003348) |
+| same | same, warm | 2 | 2.6 (1.8 to 5.1) | 0.5 | 73.1 | 0.09223 (0.003304) |
+
+- bf16 arm GPU cost, both runs: $0.483219 at $0.001261 per H200 second (Modal pricing page, 2026-12-01). Per window is the window time alone.
+- Inside the bf16 cold start, from the server log: weights loaded in 32.81 s; engine init (profile, KV cache, warmup) 141.38 s.
+- One-time weight download (Modal CPU function, 8 cores, 16 GiB, no GPU): 26 shards, 71,903,776,776 bytes in 247.5 s.
+- Modal L4 arm (llama-server, UD-Q3_K_XL): not run, the image build failed; no time or cost.
+- Billed by Modal (`modal billing summary`, month to date, read 2026-12-01 11:31 UTC, after the last app stopped; may still lag): metered $0.91 (deployed apps $0.66, ephemeral apps $0.13, network egress $0.13), credits -$0.78, egress allowance -$0.13, billed $0.00.
+- Read again at 11:39 UTC: metered $0.81 (deployed apps $0.56, ephemeral apps $0.11, network egress $0.13), credits -$0.68, egress allowance -$0.13, billed $0.00. The two reads differ, so neither is final. No billed figure per arm was available: the per-app report showed only the 10:00 UTC hour.
+- `modal billing report --show-resources`, hour from 10:00 UTC (the download run): network egress $0.12611272, CPU $0.03405842, memory $0.00957273.
