@@ -555,3 +555,19 @@ GPU cost is measured seconds (cold start plus time to the last reply) times $0.0
 
 ## Rating pool
 `python backend/scripts/owner_pool.py make --clip-dir <prepared folder>` wrote `logs/grounding/judge_check/s64/`: 60 lines, 30 per rated arm, 6 per clip, 3 from each of its 2 runs (seed 64), shuffled together; strips at t-1.5, t, t+1.5 from the prepared copies. The page and sheet hold sid, clip, t, text and strip; `key.csv` holds the arm. The page loaded all 60 lines and strips in headless Chromium with no errors. `owner_pool.py report` exits 1 until all 60 are rated.
+
+## Result (owner rated all 60 lines, MC-14, 2026-12-01)
+`owner_pool.py report` (also `logs/grounding/judge_check/s64/report.md`), n = 60, rated from the strip only:
+
+| arm | quantization | n | grounded | rate | Wilson 95% interval |
+|---|---|---|---|---|---|
+| base_local | UD-Q3_K_XL | 30 | 26 | 86.7% | 70.3% to 94.7% |
+| modal_bf16 | bf16@345d467b11 | 30 | 26 | 86.7% | 70.3% to 94.7% |
+
+- Difference, modal_bf16 minus base_local: +0.0 points; Newcombe 95% interval -18.2 to +18.2 points.
+- D25/D26 verdict: nothing wins (the difference is under 15 points and the interval does not lie above 0).
+- The rule could not have fired: at a baseline of 86.7% the largest possible gain is 13.3 points, below the 15-point margin (D27).
+- yes / no / unclear: base_local 26 / 1 / 3, modal_bf16 26 / 2 / 2.
+- Per clip (yes / no / unclear), base_local then modal_bf16: 01_opening 5/0/1 and 5/1/0; 02_drummers 6/0/0 and 5/0/1; 03_close 4/0/2 and 5/1/0; 04_action 6/0/0 and 6/0/0; 05_ending 5/1/0 and 5/0/1.
+- Owner failure types (lines not yes): base_local inv 1, unread 2, untyped 1; modal_bf16 inv 1, unread 1, named 2; pose 0, face 0 and who 0 in both.
+- Reading (D27): quantization made no difference this test could detect; 8 of 60 lines were not yes and none for pose, so the result does not show a pose-perception bottleneck. The blind rule for s64 lines is lifted.
