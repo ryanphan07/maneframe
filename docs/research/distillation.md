@@ -1,0 +1,115 @@
+# Distillation scoping (session 65, DECISIONS D27)
+
+Plan: the 35B (teacher) writes commentary for the owner's own footage, a smaller Qwen vision model (student) is fine-tuned on it with LoRA on Modal, converted to GGUF, and rated blind by the owner on the 5 eval clips. No model, LLM, Modal or OpenRouter call was made for this report. Measured numbers have a source; **Estimate** marks arithmetic on measured numbers or cited prices; **Unverified** marks facts I could not confirm.
+
+## a. Footage inventory (live run, 2026-12-02)
+`footage_triage.py make "C:\Users\ryanp\Downloads\maneframe_videos" --out C:\Users\ryanp\Downloads\maneframe_triage`, 4 workers, `make took 924.8 s`. The footage folder was only read (545 files before and after, none modified).
+
+| fact | measured |
+|---|---|
+| media files | 545 (0 other files) |
+| total size | 161,146,345,881 bytes (161.1 GB) |
+| total length | 22.32 h; shortest 0.53 s, median 36.87 s, longest 2169 s |
+| video codecs | hevc 325, h264 181, vp9 33, mjpeg 6 |
+| resolutions | 1920x1080 398, 3840x2160 67, 1280x720 21, 1080x1920 20, 568x320 14, 1920x1440 8, 720x1280 6, 320x240 4, other 7 |
+| frame rate | 22 files at about 120 fps (119.94 to 120), most others 30 or 29.97 |
+| audio | every file has an audio stream |
+
+Automatic flags (hints only, nothing was dropped): short (under 15 s) 166 files, 0.36 h; audio only 0; unreadable 0; no frames 0; likely duplicates (same size and duration) 0; name word `2026` 52 files (all are dated phone names such as `20260127_205736.mp4`, not Homecoming); `dragon`, `music`, `drum`, `hoco`, `homecoming` 0. Names are phone defaults (`IMG_####`, `PXL_`, dates), so the name flags say little: the owner's eyes on the contact sheets are the filter.
+
+Likely Homecoming 2026: `IMG_3655.MOV` is **the eval source**: 6,044,900,483 bytes, the size of `hoco2026.MOV` (docs/research/eval_set.md), 326.59 s against 327 s, 3840x2160 hevc 119.94 fps. Never train on it. Other cameras at the same performance cannot be found by size; `IMG_4154.MOV` (422.7 s) and `IMG_4165.MOV` (562.6 s) are also 4K 120 fps but are not matches by size. The owner must say which other files show that performance (question 3).
+
+Usable hours are known only after MC-15: 21.96 h of the 22.32 h are in files of 15 s or longer, and some share of that is dragon-only or music-only. Assume nothing about the share.
+
+## b. How much footage training needs
+Settings (config.py): WINDOW_SECONDS 10, FRAMES_PER_WINDOW 6, FRAME_WIDTH 896, so **360 windows per hour** of footage (Estimate, arithmetic). The eval set is 20 windows for 5 clips, about 3 lines a window (59 and 60 lines per run, grounding.md Session 64).
+
+Teacher times use the measured s/window of s64: local Q3 **46.2** (mean of 44.8 and 47.6), Modal bf16 **2.65** (mean of 2.7 and 2.6; cold start 236.1 s once), one request at a time. Cost uses $0.001261 per H200 second (the price s64 used); a fetch of modal.com/pricing on 2026-12-02 showed $0.001386, so both are given (Unverified which is current).
+
+| kept footage | windows | local Q3 | Modal bf16 time | Modal cost at 0.001261 | at 0.001386 |
+|---|---|---|---|---|---|
+| 1 h | 360 | 4.6 h | 954 s | $1.20 | $1.32 |
+| 2 h | 720 | 9.2 h | 1908 s | $2.41 | $2.64 |
+| 5 h | 1800 | 23.1 h | 4770 s | $6.02 | $6.61 |
+| 10 h | 3600 | 46.2 h | 9540 s | $12.03 | $13.22 |
+
+Add about $0.30 for the cold start of each deploy. Windows inside one clip run in order (each prompt carries the last 2 windows' summaries); different clips could run at once on Modal, which would shorten the times, not measured.
+
+Options: **(1)** 2 h: one overnight local run (10 h is about 780 windows, 2.2 h of footage), $0 but tied to the PC; thin for a LoRA, fine for a smoke test. **(2)** 5 h on Modal: about $6 and 80 minutes of GPU. **(3)** 10 h on Modal: about $12. **Recommendation: 5 h**, run on Modal, with a 1 h pilot first (about $1.20) to catch format problems. More footage helps only if it adds different performances; 5 h of mixed events beats 10 h of one.
+
+Teacher quality: the 35B's lines were 26 of 30 grounded (86.7%) on the owner's ratings, so about 13% of training lines are wrong in some way and the student learns them too. There is no trustworthy automatic filter (the grounding judge reached kappa 0.34 against the owner, D23). Recommendation: keep every schema-valid window and drop failed ones.
+
+## c. Teacher
+Options: **local Q3 overnight** (free, 46.2 s/window, only 2.2 h of footage per night, the PC is busy), **Modal bf16 on an H200** (2.65 s/window, about $1.20 per footage hour, weights already in the Volume, vLLM deployment proven in s64; but bf16 and Q3 scored the same (D27), so Q3 text is no worse). **Recommendation: Modal bf16** for 5 h (cost above); local only for a pilot.
+
+Frames are prepared locally and uploaded as frames, never video. Measured: 15 windows from the eval clips through `sample_window_frames` (6 frames, 896 px, JPEG quality 85, no crop box) came to 286,922 bytes on average (261,285 to 304,563). Estimate: about 103 MB per footage hour, so 2 h 207 MB, 5 h 517 MB, 10 h 1.03 GB. The cost of preparing frames locally is **not measured**: the footage is mostly HEVC (325 of 545 files) and 67 files are 4K; seeking per window avoids a full conversion but s66 must time it on one hour first. Upload and egress prices: Unverified (s64 billed $0.13 of egress for the 72 GB weight download, BENCHMARKS.md).
+
+Style: the rated baseline is `hype` (prompt hash 5d0d5557). **Recommendation: hype only**, with the app's full system prompt in each training example (the student is then a drop-in model: about 5.3K to 6.3K prompt tokens per window, measured in s64). Alternative: all three styles, three times the teacher cost and a student that must obey a style line; later.
+
+## d. Student candidates
+llama.cpp's `docs/multimodal.md` (read 2026-12-02) names Qwen2-VL and Qwen2.5-VL (3B, 7B, 32B, 72B) and Qwen2.5-Omni and Qwen3-Omni, **not Qwen3-VL, Qwen3.5 or Qwen3.6**. In practice this app already serves Qwen3.5-9B and Qwen3.6-35B-A3B with `--mmproj` on llama-server b10679 (docs/BENCHMARKS.md, packaging/models.json), so that family works here even though the docs page does not list it.
+
+| model | params | license | Q4 file (measured or Estimate) | vision in llama.cpp | note |
+|---|---|---|---|---|---|
+| Qwen3.5-9B | 9B | apache-2.0 | 5.68 GB Q4_K_M + 0.92 mmproj, measured (packaging/models.json) | works in the app | 43.1 s/call, about the 35B's 39 s (BENCHMARKS.md), so memory is the gain, not speed |
+| Qwen3.5-4B | 4B | apache-2.0 | about 2.5 to 3.2 GB (Estimate: the 9B file scaled by 4/9 and 5/9; the card's sidebar says 5B) | same family, Unverified, mmproj file Unverified | the laptop-sized option |
+| Qwen3.5-2B | 2B | apache-2.0 | about 1.3 GB (Estimate) | same, Unverified | probably too weak for 6-frame commentary |
+| Qwen3-VL-4B or 2B | 4B, 2B | apache-2.0 | similar | not named on the docs page, Unverified | different architecture, skip |
+
+Licenses and "Image-Text-to-Text, causal LM with vision encoder" are from the Hugging Face cards of `Qwen/Qwen3.5-9B`, `-4B`, `-2B` and `Qwen3-VL-4B-Instruct`, `-2B-Instruct` (read 2026-12-02). The 35B for comparison: 16.85 GB Q3 + 0.90 GB mmproj, measured. Memory above is file size only; the KV cache comes on top.
+
+**Recommendation: the 9B first.** It is the only student whose whole path (GGUF, mmproj, llama-server, the app) is proven, it fits laptops the 35B cannot (6.6 GB against 17.7 GB, and MC-9's laptop ran it), and an untuned 9B arm exists as the control. The 4B is the stretch goal if the 9B works. Untuned 9B history: 41% against the 35B's 45% on the judge, 49 s/window against 32 s (grounding.md arm c, judge numbers, not the owner's).
+
+## e. Training
+LoRA on the language model only, vision encoder and projector frozen, so the existing `mmproj-Qwen3.5-9B-F16.gguf` stays valid. Loss on the answer tokens only. Library: Hugging Face transformers + peft + trl on a Modal function (same pattern as `scripts/cloud/`); Unsloth is the faster alternative. Qwen3.5 uses gated delta networks (the cards' highlights), so support in peft, trl and Unsloth is **Unverified**: s67 starts with a 20-step smoke run.
+
+Sequence: about 6K tokens per example, so 5 h is 1800 examples, about 10.8 M tokens per epoch (Estimate); 2 epochs, rank 16 to 64, one seed. Training speed is **not measured** and not guessed here; the table is cost per GPU hour at the two prices I found (Modal: A100 80 GB $0.000694 or $0.000747 per second, H100 $0.001192, H200 $0.001261 or $0.001386; the sources disagree, Unverified):
+
+| GPU hours | A100 80 GB | H100 |
+|---|---|---|
+| 1 | $2.50 to $2.69 | $4.29 |
+| 3 | $7.50 to $8.07 | $12.87 |
+| 6 | $15.00 to $16.14 | $25.74 |
+
+Against the $30 monthly credit: teacher 5 h ($6) + training up to 3 A100 hours ($8) + eval inference ($1) is about $15, one month. Two training attempts still fit. **Recommendation: A100 80 GB, stop at 3 GPU hours per attempt**, measure tokens/s on the smoke run first and cut the footage if the projection exceeds the cap.
+
+Split by performance: whole events, never by window or file. Hold out about 15% of windows as validation, chosen by event (the owner groups files in MC-15 notes or by date for dated names). Homecoming 2026 (including `IMG_3655.MOV` and any other angle of it) is in neither train nor validation. Validation loss is a smoke signal only; the verdict is the owner's rating.
+
+## f. Conversion and serving
+Steps: merge the LoRA into bf16 weights, `convert_hf_to_gguf.py`, `llama-quantize` to Q4_K_M, serve with llama-server `-m student.gguf --mmproj <existing 9B mmproj>`. Alternative that skips merging: `convert_lora_to_gguf.py` and `llama-server --lora`; adapter support for this architecture is Unverified. Risks: (1) the converter and quantizer for a merged Qwen3.5 are Unverified (the unsloth GGUFs prove the architecture converts, not that a merge does); (2) the text model's tensor names must match the original so the old mmproj fits; (3) Q4 loses some of the tuning; (4) chat template and `--jinja` must be unchanged. Check: the converted GGUF answers the app's request with schema-valid JSON on 4 windows.
+
+Fallback: if conversion fails, rate the student served by vLLM on Modal (the s64 vLLM deployment with the merged bf16 weights). That keeps the quality verdict but not the "runs on a laptop" claim, which stays untested.
+
+## g. Evaluation
+Arms on the same 5 clips, same prompt, same settings, 2 runs each: **tuned student** (Q4_K_M), **untuned student** (the 9B Q4_K_M the app ships), **35B baseline**. The 35B arm reuses the 30 lines the owner already rated (base_local, 26 of 30): no new minutes. Rating is blind from the strip, as `owner_pool.py` does, about 1 minute a line (D25: 40 more lines about 40 more minutes).
+
+Rules that can fire at about 87% (numbers from `owner_pool.newcombe`, exact):
+- **A, tuning helps** (tuned against untuned, same size): tuned at least 15 points above untuned and the Newcombe 95% interval above 0. At 40 lines each: untuned 26 of 40 (65%) needs tuned at least 34 of 40 (85%); untuned 22 (55%) needs 31 (77.5%); untuned 28 (70%) needs 36 (90%). It can fire while untuned is at or below about 75%; above that nothing is detectable, so it is a stated limit, not a failure. The 9B's untuned owner rate is unknown (the judge's 41% is not comparable).
+- **B, student is close to the 35B** (non-inferiority): lower end of the Newcombe interval of (student minus 35B) above -20 points. With 40 student lines against the 30 reused: student 34 of 40 (85%) gives -17.9 and passes, 33 of 40 gives -20.7 and fails. At -15 points the same test needs about 50 lines each, or 60 for room (equal rates at 86.7% give a half-width of 18.2 at n = 30, 15.3 at 40, 14.1 at 50, 12.6 at 60, 9.5 at 100). **Recommendation: margin 20 and 40 lines per student arm**, stated as "no more than 20 points worse", which is generous; it is the owner's call.
+- Both can pass, one, or neither; the report states each separately.
+
+Owner minutes: 40 + 40 new lines is **80 minutes**, inside the 1.5 h break window. Adding a humor rating (`blind_review.py humor`, 1 to 5 with anchors) is **not recommended** this round: it costs minutes the grounding rules need, and a student trained on the 35B's text copies its humor; add it only if minutes remain.
+
+Measured without the owner, per arm: schema-valid rate, failed windows, s/window (same PC), peak memory of llama-server (process working set, GPU memory from Task Manager), file size.
+
+## h. Session plan
+| when | step | owner time |
+|---|---|---|
+| by Dec 6 | answer the questions in i; MC-15 sorts the footage | about 10 min + about 45 to 60 min (545 files at 5 to 6 s each, Estimate; not measured) |
+| Dec 7 to 13 | s66: build the window/frame preparation, time it on 1 h, 1 h teacher pilot on Modal, then the 5 h teacher run; split by performance; write the dataset (kept outside the repo; only frames of cleared footage leave the PC) | none |
+| Dec 14 to 18 (finals) | s67: smoke run, LoRA training on A100, merge, GGUF, Q4, 4-window schema check, a numbers-only report | none |
+| Dec 19 | s68: arm runs (tuned, untuned, 2 runs each), numbers measured without the owner, `owner_pool`-style blind pool of 80 new lines | none |
+| Dec 19 to Jan 11 | the owner rates 80 lines | about 80 min |
+| Jan 12 to 18 | s69: report, D28 decision | none |
+Jan 19 to Feb 20: nothing for the owner. Total owner time: about 2.5 to 3 hours.
+
+## i. Questions for the owner before s66
+1. **Footage (MC-15):** sort it. In notes, mark which files are the Homecoming 2026 performance (other angles besides `IMG_3655.MOV`) and, if you can, which performance or event each kept file belongs to (the split is by event).
+2. **Size:** 2, 5 or 10 kept hours? Recommended 5 (about $6 teacher). If less than 5 h are kept, use all of it.
+3. **Teacher:** Modal bf16 (recommended, about $1.20 per hour) or local Q3 overnight (free, 2.2 h per night)?
+4. **Student:** the 9B first (recommended) or go straight to the 4B (smaller, riskier)?
+5. **Style:** hype only (recommended) or all three?
+6. **Margin:** is "no more than 20 points worse than the 35B" an acceptable bar for B, with 40 lines per arm and about 80 minutes of rating? Or accept 15 points and 60 lines per arm (about 120 minutes, over the 1.5 h you offered)?
+7. **Budget:** may s66 and s67 together use about $15 of the $30 monthly Modal credit, and stop a training attempt at 3 GPU hours?
+8. **Clearance:** the footage is cleared for Modal (2026-12-01). Is the trained model's output only for your own use, or might the weights be shared? Sharing needs a separate decision, since the weights are trained on frames showing people.
+9. **Filter:** train on every schema-valid teacher window (recommended) or drop windows you would consider bad? The second needs your ratings and costs minutes.
