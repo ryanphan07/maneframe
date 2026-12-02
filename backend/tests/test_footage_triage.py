@@ -113,11 +113,13 @@ def test_make_refuses_out_inside_footage_or_repo(tmp_path):
 def test_page_holds_no_decision_until_rated():
     rows = [{"sid": "0001", "path": "a</script>.mp4", "size_bytes": "5", "duration_s": "20.00", "video_codec": "h264", "width": "160",
              "height": "90", "fps": "5", "audio_codec": "", "flags": "short", "sheet": "sheets/0001_x.jpg"}]
-    page = ft.render_page(rows, "C:\out")
+    page = ft.render_page(rows, r"C:\out")
     data = json.loads(re.search(r"const ROWS = (.*?), FOLDER = ", page, re.S).group(1))
     assert len(data) == 1 and "decision" not in data[0] and "keep" not in json.dumps(data)
     assert "</script>.mp4" not in page  # escaped inside the script element
     assert 'let saved = {}' in page and 'path,decision,note' in page
+    assert 'STORE = "footage-triage-v2"' in page and "footage-triage-v1" not in page
+    assert "get(r.path)" in page and "get(x.path)" in page and "ROWS[at].path" in page and ".sid" not in page
 
 
 def test_summary_counts_and_minutes(tmp_path):

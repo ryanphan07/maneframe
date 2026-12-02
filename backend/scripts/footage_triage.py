@@ -271,17 +271,17 @@ kbd{border:1px solid #999;border-radius:3px;padding:0 5px}
 Flags are hints only; nothing is decided until you press a key.</p>
 <p><input id="note" placeholder="optional note (Shift+N)" autocomplete="off"></p>
 <script>
-const ROWS = @@ROWS@@, FOLDER = @@FOLDER@@, STORE = "footage-triage-v1";
+const ROWS = @@ROWS@@, FOLDER = @@FOLDER@@, STORE = "footage-triage-v2";
 const WORDS = {k: "keep", d: "drop", u: "unsure"};
 const el = id => document.getElementById(id);
 let saved = {}; try { saved = JSON.parse(localStorage.getItem(STORE) || "{}"); } catch (e) {}
 const get = id => saved[id] || {v: "", note: ""};
 function put(id, change) { saved[id] = Object.assign({}, get(id), change); try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (e) {} }
-let at = ROWS.findIndex(r => !get(r.sid).v); if (at < 0) at = 0;
+let at = ROWS.findIndex(r => !get(r.path).v); if (at < 0) at = 0;
 const mins = s => { s = Number(s); return s >= 3600 ? (s / 3600).toFixed(2) + " h" : s >= 60 ? (s / 60).toFixed(1) + " min" : s.toFixed(0) + " s"; };
 function show() {
-  const r = ROWS[at], s = get(r.sid), n = {keep: 0, drop: 0, unsure: 0};
-  ROWS.forEach(x => { const v = get(x.sid).v; if (v) n[v]++; });
+  const r = ROWS[at], s = get(r.path), n = {keep: 0, drop: 0, unsure: 0};
+  ROWS.forEach(x => { const v = get(x.path).v; if (v) n[v]++; });
   el("count").textContent = (at + 1) + " of " + ROWS.length;
   el("done").textContent = (n.keep + n.drop + n.unsure) + " marked (keep " + n.keep + ", drop " + n.drop + ", unsure " + n.unsure + ")";
   el("name").textContent = r.path;
@@ -294,8 +294,8 @@ function show() {
   el("note").value = s.note;
 }
 function go(i) { at = Math.min(Math.max(i, 0), ROWS.length - 1); show(); }
-function mark(v) { put(ROWS[at].sid, {v: v}); at = Math.min(at + 1, ROWS.length - 1); show(); }
-el("note").addEventListener("input", e => put(ROWS[at].sid, {note: e.target.value}));
+function mark(v) { put(ROWS[at].path, {v: v}); at = Math.min(at + 1, ROWS.length - 1); show(); }
+el("note").addEventListener("input", e => put(ROWS[at].path, {note: e.target.value}));
 document.addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target === el("note")) { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); e.target.blur(); } return; }
@@ -308,7 +308,7 @@ document.addEventListener("keydown", e => {
 function csv() {
   const q = v => '"' + String(v).replace(/"/g, '""') + '"';
   const lines = ["path,decision,note"];
-  ROWS.forEach(r => { const s = get(r.sid); lines.push([q(r.path), s.v, q(s.note)].join(",")); });
+  ROWS.forEach(r => { const s = get(r.path); lines.push([q(r.path), s.v, q(s.note)].join(",")); });
   return "﻿" + lines.join("\r\n") + "\r\n";
 }
 el("save").onclick = async () => {
