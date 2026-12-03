@@ -112,3 +112,47 @@ Steps in order, at the owner's pace, no fixed dates:
 7. **Budget:** may s66 and s67 together use about $15 of the $30 monthly Modal credit, and stop a training attempt at 3 GPU hours?
 8. **Clearance:** the footage is cleared for Modal (2026-12-01). Is the trained model's output only for your own use, or might the weights be shared? Sharing needs a separate decision, since the weights are trained on frames showing people.
 9. **Filter:** train on every schema-valid teacher window (recommended) or drop windows you would consider bad? The second needs your ratings and costs minutes.
+
+## j. The dataset (s66, 2026-12-02)
+Built by `backend/scripts/teacher_data.py` (seed 66) into `C:\Users\ryanp\Downloads\maneframe_distill`, outside the repo. Costs and timing: docs/BENCHMARKS.md, session 66.
+- Per-event cap c = 10.768 min; 32 groups; 161 kept files usable, 101 used; left out: 363 not keep, 10 without a note, 11 under 10 s. Selected 1803 windows, 298.2 footage minutes, 183 segments of up to 2 min (each its own clip: times, crop box and context start fresh).
+- 1803 examples, 0 failed windows. Train 1568 windows in 28 groups; validation 235 windows (13.0%) in 4 whole groups.
+- On disk: `dataset.jsonl` 31,884,621 bytes, 10,788 frames 1,026,839,956 bytes, the whole folder 1,092,682,802 bytes (`du -sb`). One example is the messages as sent with relative image paths, the raw teacher JSON as the assistant message, and metadata.
+- Teacher output: 5363 lines, 5254 distinct; 1758 windows have 3 quips, 44 have 2, 1 has 1; 1 quip has a time outside its window; no empty `seen`; longest prompt 6702 tokens, longest answer 169.
+- Checked on the written dataset: every image path is relative and exists, no window from IMG_3655.MOV, a Homecoming 2026 note or an empty note, every file is a keep, no group in both splits. The `hoco` group is one file noted 2025.
+- Not checked: whether each line is true to its frames (D28 accepts about 13% imperfect lines). One pilot clip is stored with a wrong rotation flag by its phone, so its frames are sideways, as they would be in the app; the other segments were not looked at.
+
+| group | files | kept min | selected min | windows | split |
+|---|---|---|---|---|---|
+| 100 birthday celebration | 1 | 12.8 | 10.7 | 64 | train |
+| aam | 3 | 34.4 | 10.7 | 64 | train |
+| alhambra high school | 2 | 27.2 | 10.7 | 64 | train |
+| all cal | 2 | 43.2 | 10.7 | 64 | train |
+| axe rally | 5 | 34.6 | 10.7 | 64 | train |
+| berkeley high school | 6 | 49.4 | 10.6 | 64 | train |
+| cal academy | 3 | 27.7 | 10.7 | 65 | train |
+| cal day | 2 | 24.9 | 10.7 | 64 | train |
+| children fairyland | 4 | 35.3 | 10.7 | 64 | train |
+| community college performance | 2 | 7.6 | 7.6 | 46 | train |
+| culture show | 2 | 8.7 | 8.7 | 52 | train |
+| demo video | 1 | 0.9 | 0.9 | 6 | train |
+| duc vien mid autumn festival | 15 | 42.5 | 10.7 | 66 | train |
+| eau night market | 5 | 19.1 | 10.8 | 65 | train |
+| elementary school performance | 5 | 60.6 | 10.7 | 64 | train |
+| emeryville lny | 1 | 9.8 | 9.8 | 59 | train |
+| high school | 3 | 6.0 | 6.0 | 36 | train |
+| hoco | 1 | 4.6 | 4.6 | 28 | train |
+| horse gen debut | 10 | 25.5 | 10.7 | 67 | train |
+| lny | 2 | 23.4 | 10.7 | 64 | train |
+| mahjong night | 2 | 18.8 | 10.7 | 64 | validation |
+| misc performance | 1 | 7.3 | 7.3 | 44 | train |
+| monster pho | 2 | 12.5 | 10.7 | 64 | train |
+| on campus performance | 1 | 7.0 | 7.0 | 42 | validation |
+| open house | 7 | 4.2 | 4.2 | 28 | train |
+| practice | 57 | 200.8 | 10.7 | 65 | train |
+| preschool performance | 4 | 32.9 | 10.6 | 64 | train |
+| san leandro night market | 4 | 29.5 | 10.7 | 65 | validation |
+| snake gen debut | 1 | 7.3 | 7.3 | 44 | train |
+| uc berkeley performance | 1 | 10.6 | 10.6 | 64 | validation |
+| vsa first gen meeting | 4 | 14.0 | 10.7 | 65 | train |
+| wedding | 2 | 16.8 | 10.7 | 64 | train |

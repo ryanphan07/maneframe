@@ -279,3 +279,37 @@ Portable zip built from the s59 branch (llama-server b10679 Vulkan, `-c 8192 -np
 - Billed by Modal (`modal billing summary`, month to date, read 2026-12-01 11:31 UTC, after the last app stopped; may still lag): metered $0.91 (deployed apps $0.66, ephemeral apps $0.13, network egress $0.13), credits -$0.78, egress allowance -$0.13, billed $0.00.
 - Read again at 11:39 UTC: metered $0.81 (deployed apps $0.56, ephemeral apps $0.11, network egress $0.13), credits -$0.68, egress allowance -$0.13, billed $0.00. The two reads differ, so neither is final. No billed figure per arm was available: the per-app report showed only the 10:00 UTC hour.
 - `modal billing report --show-resources`, hour from 10:00 UTC (the download run): network egress $0.12611272, CPU $0.03405842, memory $0.00957273.
+
+## 2026-12-02 (session 66: teacher data, frame preparation and Modal H200 bf16)
+`backend/scripts/teacher_data.py`, commit `8665c695f1`, hype, prompt hash `5d0d5557`, 6 frames per window, 896 px budget. Sources: `prep.jsonl`, `sessions.jsonl` and `report` in the output folder (outside the repo); numbers marked "memory log" come from a wrapper that logged the PC's free physical memory, every 20 s (5 s from 21:32 on).
+
+**Frame preparation** (dev PC, 15.6 GB RAM; ffmpeg cut with the app's conversion, then `sample_window_frames`). Headline, the clean pilot run:
+
+| Run | Workers | Segments / windows | Footage s | Wall s | Wall s per footage hour | Projected for all 298.2 min | Free memory at start / lowest seen |
+|---|---|---|---|---|---|---|---|
+| Pilot, 20:19 to 20:58 | 2 | 32 / 371 | 3686.8 | 2332.8 | 2277.8 | 3.145 h (limit 6 h) | 6.15 GB / 3.28 GB |
+
+The rest (2 workers, 151 segments, 1432 windows) took three runs:
+
+| Run | Segments | Footage s | Wall s | Source of the wall time | Free memory at start / lowest seen | Ended |
+|---|---|---|---|---|---|---|
+| 21:07:15 to 21:31:28 | 21 | 2247.9 | 1453 | memory log, start to last sample | 6.70 GB / 4.17 GB | killed by Claude Code, low memory |
+| 21:32:40 to 22:55:17 | 76 | 7886.0 | 4957 | memory log, start to last sample | 4.55 GB / 2.37 GB | killed by Claude Code, low memory |
+| 23:06:23 to 23:56:06 | 54 | 4072.1 | 2981.2 | prep.jsonl | 6.78 GB / 3.86 GB | finished |
+| Sum | 151 | 14205.9 | 9391.2 | two of three runs log-derived | | 2379.9 s per footage hour |
+
+- Pilot and rest together: 11724.0 s (3.26 h) for 17892.7 s of footage, partly log-derived. The wall time includes segments a killed run had started and the next run did again.
+- Earlier attempts on the pilot, none of which wrote timing: 4 workers was killed by Claude Code for low memory (21 of 32 segments, later deleted; free memory not logged). 2 workers with Edge open: free 1.97 GB at start, 0.53 GB lowest, stopped by the 1.5 GB floor after 20 s. 1 worker with Edge open: 2.27 GB at start, 1.43 GB lowest, stopped by the floor after 20 s. Both floor runs finished 0 segments.
+- In both logged kills the last free memory sample was far above the 1.5 GB floor (4.59 GB and 3.90 GB). The cause is not known.
+
+**Teacher** (Qwen/Qwen3.6-35B-A3B bf16, revision 345d467b11, vLLM 0.34.0, one Modal H200, 4 segments in flight, `@modal.concurrent`):
+
+| Part | Windows sent | Schema-valid | Failed windows | Cold start s | Ready to last reply s (s/window) | Mean request s | GPU s | USD at $0.001261 / at $0.001386 |
+|---|---|---|---|---|---|---|---|---|
+| Pilot | 371 | 371 (100.0%) | 0 | 272.4 | 168.0 (0.453) | 1.74 | 445.0 | 0.561102 / 0.616723 |
+| Rest | 1432 | 1432 (100.0%) | 0 | 235.7 | 611.2 (0.427) | 1.63 | 851.1 | 1.073253 / 1.179643 |
+| Total | 1803 | 1803 (100.0%) | 0 | | | 1.65 | 1296.1 | 1.634355 / 1.796365 |
+
+- GPU seconds run from the first request to the recorded app stop, cold start included. CPU, memory and network are not in the cost.
+- No failed calls, no retries, no call without the schema. Concurrency stayed at 4.
+- `modal billing summary`, month to date: metered $1.10 before the session, $3.28 right after the second stop (may still lag), billed $0.00.
