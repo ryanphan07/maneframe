@@ -208,3 +208,11 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Alternative considered: 2 h (local, thin) or 10 h (about twice the training time); a local Q3 teacher (free, 2 to 3 nights); the 4B first; all three styles (3x teacher cost); margin 15 with 60 lines per arm (about 120 minutes), or no anchors; owner-filtered teacher lines (hours of rating); shareable weights.
 - Why: 5 h spread over about 30 events gives variety within the budget; bf16 and Q3 rated the same (D27), so the faster teacher wins; the 9B is the only student whose whole path already runs in the app; hype matches the rated baseline; anchors check that the owner's standard did not drift between Dec 1 and the new rating.
 - Tradeoff: about 13% of teacher lines are imperfect and the student learns them; 11 minutes or so per event is thin for any single event; with 40 lines rule B passes only when the student is about as good as the 35B; the anchors are 10 lines and catch only a large drift.
+
+## 2026-12-03
+
+### D29. Student training and conversion recipe (s67)
+- Decision: Unsloth (pinned versions) on one Modal A100 80 GB, bf16 LoRA on the language model only (vision encoder and projector frozen, so the shipped mmproj stays valid), loss on the assistant answer only, rank 16, alpha 16, learning rate 2e-4, 2 epochs, seed 67, after a 20-step smoke run. Merge to bf16, convert and quantize to Q4_K_M with llama.cpp b10679 (the app's build), and build the untuned 9B through the same steps so s68 compares tuning, not two quantizers.
+- Alternative considered: plain transformers + peft + trl (no patched internals, but slower and no documented Qwen3.5 vision recipe); an H100 (faster, about 1.7x the price per second); a LoRA GGUF served with llama-server --lora (no merge, adapter support for this architecture unverified); comparing against Unsloth's published Q4_K_M.
+- Why: Unsloth documents Qwen3.5 vision LoRA and is faster, which matters under the 3 GPU hour stop; a frozen vision side keeps the app's mmproj; one quantization pipeline for both arms removes a confound.
+- Tradeoff: Unsloth patches transformers internals, so failures are harder to read; rank 16 and 2 epochs are untuned defaults; the untuned control is our own Q4_K_M, not the file users download today.
