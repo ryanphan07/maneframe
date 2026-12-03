@@ -175,3 +175,38 @@ Done by the s64 path (`eval_commentary.py --arm`, 5 clips, 20 windows, prepared 
 - **Pool:** `backend/scripts/student_pool.py make` wrote `logs/grounding/judge_check/s68/`: 90 lines (40 student_tuned, 40 student_base, 10 base_local anchors, 2 per clip; seed 68), 90 strips, `index.html`, `sheet.csv`, `key.csv`. No cell was short. In headless Chromium the page loaded 90 lines and 90 strips with 0 console errors; its saved answers use their own key, so the Dec 1 verdicts do not appear on it. One quip contains the word "anchor" as commentary; nothing else on the page or the sheet names an arm or an anchor.
 - **Report:** `student_pool.py report` exits 1 until all 90 are rated; it is tested on synthetic ratings and not yet run on real ones (s69). It applies rules A and B (B also for student_base, not deciding), the anchor drift flag, and the per-run measured numbers.
 - **Not measured:** whether the tuned lines are better. The owner rates them in MC-16.
+
+## m. Result (s69)
+`student_pool.py report` on the owner's 90 ratings (MC-16, 2026-12-03), rated from the strip only; decision D31. Burst 3 closes with no win: tuning did not help, and the tuned student is not shown to be within 20 points of the 35B. It is also not shown to be worse than the untuned one: rule A's interval includes 0.
+
+| group | n | grounded (yes) | no | unclear | rate | Wilson 95% interval |
+|---|---|---|---|---|---|---|
+| student_tuned | 40 | 29 | 8 | 3 | 72.5% | 57.2% to 83.9% |
+| student_base | 40 | 34 | 4 | 2 | 85.0% | 70.9% to 92.9% |
+| base_local (Dec 1) | 30 | 26 | 1 | 3 | 86.7% | 70.3% to 94.7% |
+| anchors (new ratings) | 10 | 9 | 1 | 0 | 90.0% | 59.6% to 98.2% |
+
+- **Rule A (tuning helps): fails.** student_tuned minus student_base -12.5 points, Newcombe 95% interval -29.8 to +5.6. With the untuned arm at 34 of 40, only 40 of 40 tuned would have passed (39 of 40 gives -0.6 to +26.7).
+- **Rule B (deciding, no more than 20 points below the 35B): fails.** student_tuned minus base_local -14.2 points, interval -31.5 to +5.8. Reported, not deciding: student_base minus base_local -1.7 points, interval -17.9 to +16.5, passes. That holds for our own Q4_K_M from the s67 pipeline on these 5 clips, not for the file the app ships.
+- **Anchors:** 9 of 10 keep their Dec 1 side; 1 moved (hoco2026_03_close t=10.8, unclear to yes). No drift flagged (flag at 3).
+
+Owner failure types on lines rated no or unclear:
+
+| group | inv | pose | face | who | unread | named | untyped |
+|---|---|---|---|---|---|---|---|
+| student_tuned | 2 | 2 | 2 | 0 | 1 | 3 | 1 |
+| student_base | 2 | 1 | 0 | 0 | 0 | 2 | 1 |
+| anchors (new) | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| base_local (Dec 1) | 1 | 0 | 0 | 0 | 2 | 0 | 1 |
+
+Measured per run, no owner (commit `51e1f4f56d`):
+
+| arm | run | windows | failed | schema-valid | calls | s/window mean | peak working set | GGUF size |
+|---|---|---|---|---|---|---|---|---|
+| student_tuned | 1 (s68tuned1) | 20 | 0 | 20 | 20 | 43.9 | 0.92 GiB | 5.24 GiB |
+| student_tuned | 2 (s68tuned2) | 20 | 0 | 20 | 20 | 46.1 | 0.92 GiB | 5.24 GiB |
+| student_base | 1 (s68base1) | 20 | 0 | 20 | 20 | 48.5 | 0.92 GiB | 5.24 GiB |
+| student_base | 2 (s68base2) | 20 | 0 | 20 | 20 | 42.5 | 0.92 GiB | 5.24 GiB |
+
+GPU memory is not recorded (integrated GPU); the working set is far below the GGUF size and is not the model's memory (BENCHMARKS session 68).
+- **Not measured:** why tuning did not help (the teacher's imperfect lines, the merge and Q4 step, or chance); humor.
