@@ -156,3 +156,15 @@ Built by `backend/scripts/teacher_data.py` (seed 66) into `C:\Users\ryanp\Downlo
 | uc berkeley performance | 1 | 10.6 | 10.6 | 64 | validation |
 | vsa first gen meeting | 4 | 14.0 | 10.7 | 65 | train |
 | wedding | 2 | 16.8 | 10.7 | 64 | train |
+
+## k. Training (s67, 2026-12-03)
+Done with `backend/scripts/cloud/modal_train.py` (DECISIONS D29). All times, losses, costs, file hashes and the schema check: docs/BENCHMARKS.md, session 67. Files are in `C:\Users\ryanp\Downloads\maneframe_distill\student`, outside the repo, and in the Modal Volume `maneframe-train`.
+- **Base and libraries:** Qwen/Qwen3.5-9B, revision c202236235762e1c871ad0ccb60c8ee5ba337b9a; Unsloth 2026.11.13, torch 2.14.1 (cu130), transformers 5.17.0, peft 0.22.0. Unsloth loaded the model and attached the LoRA without changes (the "Unverified" library support in section e is settled). 248 modules, 43,278,336 trainable parameters, all in `model.language_model` (attention, the gated delta layers' projections, MLP); the run refuses any other trainable parameter.
+- **Prompt format:** on all 1803 rows, with the real tokenizer, the rendered training text is the inference prompt (`enable_thinking=False`) followed by exactly the raw answer and `<|im_end|>`, and no token spans the join. Labels mask everything before the answer. The shipped GGUF's chat template differs from Qwen's in tool calls and in the default for thinking; with thinking off and no tools both give the same prompt (from reading the difference, not from rendering both).
+- **Lengths:** longest example 6836 tokens, maximum length 6868 (longest plus 32), nothing truncated, no packing. Answers are 49 to 169 tokens with the end-of-turn token.
+- **Image tokens per frame:** 448 for 9584 of 10,788 frames; the rest (other aspect ratios): 432 (240), 308 (240), 440 (168), 280 (144), 441 (144), 456 (124), 364 (72), 336 (72). One validation window: 6 frames of 448, 6504 prompt tokens; llama-server reports 6506 for it. Mean over the 235 validation windows 6534.8, longest 6682.
+- **Run:** 20-step smoke run, then 2 epochs, 196 steps (98 per epoch), cosine with 10 warmup steps. Validation loss on all 235 windows went from 0.8700 to 0.7000; from step 100 on it moved by less than 0.006, while single-step train loss fell to about 0.6. Not used to choose a checkpoint.
+- **Merge:** the LoRA is added to the base safetensors shard by shard, so tensor names are unchanged; 248 tensors adapted, 333 vision tensors untouched; for 3 modules the merged change equals the trained one (difference 0.0).
+- **Conversion:** b10679's `convert_hf_to_gguf.py` and `llama-quantize` worked on both arms (section f's risks 1 to 4 did not occur). `--no-mtp`, because the shipped 9B has 32 blocks and no MTP tensors.
+- **Result:** both GGUFs load in llama-server b10679 with the shipped mmproj and answered the app's request with schema-valid JSON on 4 of 4 windows. Whether the tuned lines are better is s68's question; nothing here measures it.
+- **Budget (D28, about $15):** s66 metered +$2.18, s67 +$6.87 (GPU $5.12 of it at Modal's $0.000747 per second).

@@ -313,3 +313,51 @@ The rest (2 workers, 151 segments, 1432 windows) took three runs:
 - GPU seconds run from the first request to the recorded app stop, cold start included. CPU, memory and network are not in the cost.
 - No failed calls, no retries, no call without the schema. Concurrency stayed at 4.
 - `modal billing summary`, month to date: metered $1.10 before the session, $3.28 right after the second stop (may still lag), billed $0.00.
+
+## 2026-12-03 (session 67: student training and conversion, Modal A100 80 GB)
+`backend/scripts/cloud/modal_train.py`, DECISIONS D29. Student Qwen/Qwen3.5-9B, revision c202236235762e1c871ad0ccb60c8ee5ba337b9a; Unsloth 2026.11.13, torch 2.14.1 (cu130), transformers 5.17.0, peft 0.22.0, trl 1.15.0 (installed, the loop does not use it), accelerate 1.16.0, triton 3.8.0; `causal_conv1d` and `flash-linear-attention` not installed. LoRA rank 16, alpha 16, 248 modules, 43,278,336 trainable parameters, learning rate 2e-4, seed 67, micro-batch 1, effective batch 16. Sources: `sessions.jsonl`, `full_stats.json`, `full_log.jsonl`, `smoke.log`, `conversion.json` and `billing.json` in Downloads\maneframe_distill\student (outside the repo).
+
+| Run | Steps | Mean s/step from step 3 | Tokens/s from step 3 | First step s | Load s | Validation pass s (235 windows) | In-function s | Peak GPU memory |
+|---|---|---|---|---|---|---|---|---|
+| Smoke | 20 | 21.119 | 5085.1 | 132.4 | 27.1 | 195.2, 144.2 | 939.1 | 57.8 GB |
+| Full, 2 epochs | 196 | 21.714 | 4943.3 | 151.7 | 27.9 | 202.6, then 149.4 to 150.5 | 5871.4 | 57.8 GB |
+
+- Tokens/s counts every token of the examples (text and image tokens). The first step includes the block compile.
+- Projection from the smoke run: 2 epochs 5923.1 s (1.645 h), 1 epoch 3072.7 s (0.854 h). Limit 2.5 h, so 2 epochs ran. The projection leaves out the first step's compile and assumes every validation takes as long as the first.
+
+| Validation loss at step | 0 | 25 | 50 | 75 | 100 | 125 | 150 | 175 | 196 |
+|---|---|---|---|---|---|---|---|---|---|
+| all 235 windows, 27,873 answer tokens | 0.8700 | 0.7406 | 0.7224 | 0.7108 | 0.7049 | 0.7058 | 0.7035 | 0.7003 | 0.7000 |
+
+Train loss of single steps (16 windows each): step 1 0.8277, 25 0.7948, 50 0.7134, 75 0.7536, 100 0.6401, 125 0.6255, 150 0.5894, 175 0.6110, 196 0.6268.
+
+| Step | Hardware | Seconds | GPU cost at $0.000694 / $0.000747 | Metered by Modal (GPU, CPU, memory, egress) |
+|---|---|---|---|---|
+| Base weights into the Volume, 19,306,310,880 bytes | CPU | 222.7 (image builds included) | none | $0.0361 |
+| Version check | CPU | 35.3 | none | $0.0018 |
+| Token counts and render check, 1803 rows | CPU | 548.0 | none | $0.0941 |
+| Smoke | A100 80 GB | 962.7 | $0.6681 / $0.7191 | $0.9034 (GPU 0.7039) |
+| Full run | A100 80 GB | 5923.0 | $4.1106 / $4.4245 | $5.6734 (GPU 4.4206, memory 0.6310, CPU 0.6218) |
+| Merge, conversion and quantization, both GGUFs | CPU | 450.8 | none | $0.1515 |
+| Sum | | GPU 6885.7 | $4.7787 / $5.1436 | $6.8603 |
+
+- Seconds run from the launch of the command to the app stop. The full run's come from `modal app list` (created 01:31:35, stopped 03:10:18): Claude Code killed the local driver for low memory at about 02:33. The run was detached and finished all 196 steps.
+- Metered figures are `modal billing report --show-resources` for 08:00 to 12:00 UTC, read at 11:52 UTC, and may still lag. The A100 line for one full hour is $2.69, which is $0.000747 per second. `modal billing summary`, month to date: metered $3.26 before the session, $10.13 after, billed $0.00.
+- Dataset upload from the PC: 10,789 files, 1,058,724,577 bytes, 508.3 s.
+
+**Files** (Q4_K_M by llama.cpp b10679, commit 50f068ffffc3e0e4c9c2e4139281c6075224f429, from bf16, no imatrix, `--no-mtp`; the vision side is the shipped `mmproj-F16.gguf`, sha256 f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f as in packaging/models.json, unchanged):
+
+| File | Bytes | sha256 |
+|---|---|---|
+| student-9b-tuned-Q4_K_M.gguf | 5,629,109,024 | 2da527a4fd235287b9cf5473b695d59dcb6c2688a03ca3ab21fc036178a6409e |
+| student-9b-base-Q4_K_M.gguf | 5,629,109,056 | 9af74cb994aed01731d82a62c5154c5f6fb7f41e32cd55c0fc4fcd3aa22ba3dc |
+
+**Schema check** (dev PC, Radeon 860M, llama-server b10679 Vulkan with start.ps1's arguments, `-c 8192 -np 1 -ngl 99 --jinja`; the app's hype request through `llm._call`, 4 windows: 2 each from 2 validation segments, which are cut from one file; one request at a time; 2026-12-03):
+
+| GGUF | Free memory at start | Load s | Schema-valid | s/window mean (each) | prompt_tokens from llama-server | Counted for training | Answer tokens |
+|---|---|---|---|---|---|---|---|
+| tuned | 8.15 GB | 17.9 | 4 of 4 | 63.3 (92.1, 53.5, 52.5, 55.1) | 6506, 6609, 6506, 6619 | 6504, 6608, 6504, 6618 | 107, 118, 119, 122 |
+| base (untuned) | 8.26 GB | 9.7 | 4 of 4 | 61.1 (87.4, 56.8, 49.1, 51.0) | 6506, 6609, 6506, 6619 | same | 112, 160, 87, 96 |
+
+- The schema is enforced by the server's grammar in the app's request, so a valid answer shows that the model loads and runs, not that the text is good. No failed call and no retry.
+- The first window of each run has no cached system prompt. Four windows per file are too few to compare speed.
