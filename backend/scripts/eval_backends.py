@@ -26,7 +26,7 @@ ENV_FILE = BACKEND_DIR / ".env"
 BACKENDS = ("local", "modal", "modal_vllm", "openrouter")
 MODAL_BACKENDS = ("modal", "modal_vllm")  # billed per GPU second
 ARM_FIELDS = ["arm", "backend", "model_id", "provider", "quantization", "commit"]
-LLAMA_GGUF = "Qwen3.6-35B-A3B-UD-Q3_K_XL"  # the model both llama-server arms (local and Modal) must serve
+LLAMA_GGUF = "Qwen3.6-35B-A3B-UD-Q3_K_XL"  # what both llama-server arms must serve (local: unless --expect-gguf)
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_MODEL = "qwen/qwen3.6-35b-a3b"
 OPENROUTER_ROUTING = {  # D25
@@ -136,6 +136,11 @@ def quantization_of(model_id: str) -> str:
     """The quantization in a GGUF file name ("...-UD-Q3_K_XL.gguf" gives "UD-Q3_K_XL"), else "unknown"."""
     m = re.search(r"((?:UD-)?(?:IQ\d\w*|Q\d\w*|BF16|F16|F32))(?:\.gguf)?$", model_id, re.IGNORECASE)
     return m[1] if m else "unknown"
+
+
+def gguf_stem(name: str) -> str:
+    """A GGUF file name without its extension, in lower case."""
+    return re.sub(r"\.gguf$", "", name.strip().lower())
 
 
 def git_commit(repo: Path = REPO_DIR) -> str:
@@ -307,13 +312,17 @@ class ArmRun:
     def __init__(
         self, arm: str, spec: BackendSpec, commit: str, usd_per_second: Optional[float] = None,
         rate_date: Optional[str] = None, http: Any = None, clock: Callable[[], float] = time.monotonic,
+        expect_gguf: Optional[str] = None,
     ):
+        if expect_gguf is not None and (spec.name != "local" or not gguf_stem(expect_gguf)):
+            raise ValueError("--expect-gguf needs a GGUF name and the local backend")
         if spec.name in MODAL_BACKENDS and (usd_per_second is None or not usd_per_second > 0):
             raise ValueError(
                 f"The {spec.name} backend needs --gpu-usd-per-second (older name: --l4-usd-per-second), the GPU's price "
                 "on Modal's pricing page on the day of the run")
         self.arm, self.spec, self.commit, self.clock, self.http = arm, spec, commit, clock, http
         self.usd_per_second = usd_per_second
+        self.expect_gguf = expect_gguf
         self.rate_date = rate_date or datetime.date.today().isoformat()
         self.calls: List[Dict[str, Any]] = []
         self.failed_windows: List[Dict[str, Any]] = []
@@ -361,8 +370,12 @@ class ArmRun:
                 self.quantization = f"bf16@{VLLM_REVISION[:10]}"  # the dtype is set by the deployment, not reported
             else:
                 self.model_id = server_model_id(self.spec.base_url, self.api_key, http)
-                if LLAMA_GGUF.lower() not in self.model_id.lower():
-                    raise SystemExit(f"The server serves {self.model_id}, not {LLAMA_GGUF}; this arm needs that model")
+                if self.expect_gguf is not None:
+                    served = gguf_stem(self.model_id) == gguf_stem(self.expect_gguf)
+                else:
+                    served = LLAMA_GGUF.lower() in self.model_id.lower()
+                if not served:
+                    raise SystemExit(f"The server serves {self.model_id}, not {self.expect_gguf or LLAMA_GGUF}; this arm needs that model")
                 self.quantization = quantization_of(self.model_id)
         self.ready_at = self.clock()
 
