@@ -44,6 +44,7 @@ MAX_IMAGES = 6  # FRAMES_PER_WINDOW
 MIDDLEWARE = "modal_vllm.RequireKey"  # this file, as the container imports it
 CONTAINER_SOURCE = "/root"  # where Modal puts this file
 OPEN_PATHS = ("/health",)
+MAX_CONCURRENT_INPUTS = 8  # requests Modal passes to the one container at once (its default is 1); teacher_data.py sends 4
 SCALEDOWN_SECONDS = 120  # how long an idle container stays up (billed) before it stops
 STARTUP_TIMEOUT_SECONDS = 1800
 FUNCTION_TIMEOUT_SECONDS = 3600
@@ -121,7 +122,7 @@ def fetch_weights(snapshot_download, folder: str = MODEL_PATH, clock=time.monoto
 
 def deploy_spec() -> dict:
     return {
-        "app": APP_NAME, "gpu": GPU, "max_containers": 1, "port": PORT,
+        "app": APP_NAME, "gpu": GPU, "max_containers": 1, "max_concurrent_inputs": MAX_CONCURRENT_INPUTS, "port": PORT,
         "model": MODEL_ID, "revision": REVISION, "dtype": "bfloat16", "max_model_len": MAX_MODEL_LEN,
         "image": {"base": BASE_IMAGE, "add_python": PYTHON_VERSION, "pip": [f"vllm=={VLLM_VERSION}"]},
         "volume": {"name": VOLUME_NAME, "mounted_at": WEIGHTS_DIR, "model_path": MODEL_PATH},
@@ -171,6 +172,7 @@ if modal is not None:
         scaledown_window=SCALEDOWN_SECONDS,
         max_containers=1,
     )
+    @modal.concurrent(max_inputs=MAX_CONCURRENT_INPUTS)
     @modal.web_server(PORT, startup_timeout=STARTUP_TIMEOUT_SECONDS)
     def serve() -> None:
         start_server()
