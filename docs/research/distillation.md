@@ -2,6 +2,8 @@
 
 Plan: the 35B (teacher) writes commentary for the owner's own footage, a smaller Qwen vision model (student) is fine-tuned on it with LoRA on Modal, converted to GGUF, and rated blind by the owner on the 5 eval clips. No model, LLM, Modal or OpenRouter call was made for this report. Measured numbers have a source; **Estimate** marks arithmetic on measured numbers or cited prices; **Unverified** marks facts I could not confirm.
 
+Decisions (D28): the answers to section i are in docs/DECISIONS.md D28 (5 h, Modal bf16 teacher, 9B student, hype only, margin 20 with 10 anchors, weights for the owner only).
+
 ## a. Footage inventory (live run, 2026-12-02)
 `footage_triage.py make "C:\Users\ryanp\Downloads\maneframe_videos" --out C:\Users\ryanp\Downloads\maneframe_triage`, 4 workers, `make took 924.8 s`. The footage folder was only read (545 files before and after, none modified).
 
@@ -93,15 +95,12 @@ Owner minutes: 40 + 40 new lines is **80 minutes**, inside the 1.5 h break windo
 Measured without the owner, per arm: schema-valid rate, failed windows, s/window (same PC), peak memory of llama-server (process working set, GPU memory from Task Manager), file size.
 
 ## h. Session plan
-| when | step | owner time |
-|---|---|---|
-| by Dec 6 | answer the questions in i; MC-15 sorts the footage | about 10 min + about 45 to 60 min (545 files at 5 to 6 s each, Estimate; not measured) |
-| Dec 7 to 13 | s66: build the window/frame preparation, time it on 1 h, 1 h teacher pilot on Modal, then the 5 h teacher run; split by performance; write the dataset (kept outside the repo; only frames of cleared footage leave the PC) | none |
-| Dec 14 to 18 (finals) | s67: smoke run, LoRA training on A100, merge, GGUF, Q4, 4-window schema check, a numbers-only report | none |
-| Dec 19 | s68: arm runs (tuned, untuned, 2 runs each), numbers measured without the owner, `owner_pool`-style blind pool of 80 new lines | none |
-| Dec 19 to Jan 11 | the owner rates 80 lines | about 80 min |
-| Jan 12 to 18 | s69: report, D28 decision | none |
-Jan 19 to Feb 20: nothing for the owner. Total owner time: about 2.5 to 3 hours.
+Steps in order, at the owner's pace, no fixed dates:
+1. s66: teacher data (frame preparation, 1 h pilot, then the rest of the 5 h on Modal; dataset kept outside the repo). No owner time.
+2. s67: training and conversion (smoke run, LoRA on an A100 with the 3 GPU hour stop, merge, GGUF, Q4, 4-window schema check). No owner time.
+3. s68: eval runs (tuned and untuned 9B, 2 runs each) and the blind rating pool: 40 lines per student arm plus 10 anchors from the owner's Dec 1 35B lines. No owner time.
+4. Owner rating: 90 lines, about 90 minutes.
+5. s69: report and decision. No owner time.
 
 ## i. Questions for the owner before s66
 1. **Footage (MC-15):** sort it. In notes, mark which files are the Homecoming 2026 performance (other angles besides `IMG_3655.MOV`) and, if you can, which performance or event each kept file belongs to (the split is by event).

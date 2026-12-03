@@ -25,7 +25,7 @@ class FakeModal:
     """Records what the script asks the Modal SDK for."""
 
     def __init__(self):
-        self.images, self.functions, self.volumes, self.web = [], {}, [], []
+        self.images, self.functions, self.volumes, self.web, self.concurrency = [], {}, [], [], []
         outer = self
 
         class Image:
@@ -67,6 +67,10 @@ class FakeModal:
         self.Volume = SimpleNamespace(from_name=volume)
         self.Secret = SimpleNamespace(from_name=lambda name: f"secret:{name}")
 
+    def concurrent(self, **kw):
+        self.concurrency.append(kw)
+        return lambda f: f
+
     def web_server(self, port, **kw):
         self.web.append((port, kw))
         return lambda f: f
@@ -79,6 +83,7 @@ def test_server_runs_on_one_h200_with_the_key_secret_and_the_weights_volume(monk
     assert serve["gpu"] == "H200" and serve["max_containers"] == 1 and serve["scaledown_window"] == 120
     assert serve["secrets"] == ["secret:maneframe-llama-key"] and serve["volumes"] == {"/weights": "volume:maneframe-vllm-weights"}
     assert fake.web == [(8000, {"startup_timeout": 1800})]
+    assert fake.concurrency == [{"max_inputs": 8}]  # the one container takes several requests at once (teacher_data.py)
     assert fake.volumes == [("maneframe-vllm-weights", {"create_if_missing": True})]  # not the GGUF volume
     assert ("uv_pip_install", ("vllm==0.34.0",), {}) in serve["image"].steps
 
