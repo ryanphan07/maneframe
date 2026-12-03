@@ -361,3 +361,18 @@ Train loss of single steps (16 windows each): step 1 0.8277, 25 0.7948, 50 0.713
 
 - The schema is enforced by the server's grammar in the app's request, so a valid answer shows that the model loads and runs, not that the text is good. No failed call and no retry.
 - The first window of each run has no cached system prompt. Four windows per file are too few to compare speed.
+
+## 2026-12-03 (session 68: student eval runs, dev PC)
+`eval_commentary.py --arm`, commit `51e1f4f56d`, clean tree, hype, prompt hash `5d0d5557`, 6 frames per window, 5-clip set (20 windows) from the prepared copies, llama-server b10679 Vulkan with start.ps1's arguments (`-c 8192 -np 1 -ngl 99 --jinja`), port 8077, shipped `mmproj-Qwen3.5-9B-F16.gguf`. Dev PC, 15.6 GB RAM, Radeon 860M; Edge, Docker Desktop, WSL and the Claude desktop app closed before the first run. Sources: the stats files in `eval/results/s68*` (git-ignored) and the driver's memory log in `eval/results/s68_server`.
+
+| Arm | Run | Model file (bytes) | Windows | Failed | Schema-valid | Calls | Lines | s/window mean (min to max) | Prompt tokens | Free memory at server start |
+|---|---|---|---|---|---|---|---|---|---|---|
+| student_tuned | 1 | student-9b-tuned-Q4_K_M.gguf (5,629,109,024) | 20 | 0 | 20 | 20 | 60 | 43.9 (36.0 to 76.2) | 5346 to 6307 | 8.22 GB |
+| student_tuned | 2 | same | 20 | 0 | 20 | 20 | 60 | 46.1 (37.1 to 59.2) | 5354 to 6316 | same server |
+| student_base | 1 | student-9b-base-Q4_K_M.gguf (5,629,109,056) | 20 | 0 | 20 | 20 | 58 | 48.5 (37.8 to 84.8) | 5351 to 6382 | 8.26 GB |
+| student_base | 2 | same | 20 | 0 | 20 | 20 | 59 | 42.5 (34.1 to 52.7) | 5367 to 6363 | same server |
+
+- Schema-valid: the answer was sent with the JSON schema and ended with `stop`, which the server's grammar makes valid. Raw replies are not kept, so it was not parsed again.
+- Peak working set of llama-server (sampled every 5 s over both runs of an arm): student_tuned 983,863,296 bytes (369 samples), student_base 984,993,792 bytes (372); the operating system's own peak counter 1,011,425,280 and 1,034,338,304. This is far below the model file, so it is not the memory the model needs; the likely reason is that the offloaded weights (`-ngl 99`) are not counted in the process working set, not checked. GPU memory from Task Manager was not recorded (integrated GPU, shared system memory). Lowest free memory sampled: 7.16 GB tuned, 7.05 GB base.
+- Server ready after 15.7 s (tuned) and 9.8 s (base). Means of the two runs of one arm differ by 2.2 s (tuned) and 6.0 s (base), the first window of a server has no cached system prompt, and tuned always ran before base; the numbers do not show a speed difference between the arms. Speed is not part of any rule.
+- The driver was started detached (WMI process creation) and both servers were stopped; no run was cut off or repeated.
