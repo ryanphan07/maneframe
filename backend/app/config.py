@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     LLAMA_SERVER_PATH: str = ""  # empty: llama-server from PATH
     LLM_MODEL_PATH: str = ""
     LLM_MMPROJ_PATH: str = ""
-    LLM_CTX: int = 8192  # llama-server -c; the prompts need about 3600 tokens per call
+    LLM_CTX: int = 8192  # llama-server -c; prompts measured 5343 to 6445 tokens per call (BENCHMARKS session 71)
     LLAMA_EXTRA_ARGS: str = ""  # more llama-server arguments, split on whitespace (DECISIONS D33)
 
     WINDOW_SECONDS: float = 10.0
