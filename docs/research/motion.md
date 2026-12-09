@@ -147,6 +147,8 @@ The rule cannot fire above a baseline of 80%. The test windows alone give n of a
 5. **The skipped measurement.** (a) You close Edge, WSL and other programs and a later session runs it; (b) skip it for good. **Recommend (a), at the start of s73, in one go.**
 6. **Margin and gate.** Is +20 points on n of about 30 to 35, the baseline gate at 65% and 2 extra false moves acceptable? (a) yes; (b) margin 15 with about 60 moving lion-windows or more (about 11 to 15 more windows at 2 to 2.3 moving lions per window, E). **Recommend (a): 20 points is about what 30 to 35 lion-windows can show.**
 
+Answered 2026-12-09 (MC-17): DECISIONS D35. Section d's sessions are now s74 onward.
+
 ## Sources (web, read 2026-12-03)
 - llama.cpp: [PR 24269](https://github.com/ggml-org/llama.cpp/pull/24269), [multimodal docs](https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md); the b10679 source and README were read at the tag, files `mtmd.cpp`, `mtmd-helper.cpp`, `clip.cpp`, `server-common.cpp`.
 - [MotionSight, arXiv 2506.01674](https://arxiv.org/html/2506.01674v2) (read partly; the spotlight and blur figures come from a summary), [Motion-as-Prompt, arXiv 2608.11655](https://arxiv.org/abs/2608.11655) (abstract only), [MotionBench, arXiv 2501.02955](https://arxiv.org/html/2501.02955v1).
