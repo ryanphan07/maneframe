@@ -419,3 +419,15 @@ Measured 2026-12-08 on the dev PC (15.6 GB RAM, Radeon 860M). `eval_commentary.p
 - A first attempt at run 4 (18:32:09) was stopped about 5 s into model load by Claude Code's background-shell low-memory reaper (not by llama-server or the eval): no window ran, no run folder was written, no process was left; its logs are kept as `s72qwen4_2_killed_*`. Before the rerun a WSL distro (Ubuntu) was running, started by another session on this PC; it was shut down (`wsl --shutdown`) at the owner's word, and run 4 started with none running.
 - Another Claude Code session (Python cleanup on this PC) was active during runs 2 to 4 at times not recorded here (package installs, a test run, a Defender scan); it held heavy work during run 4. Free memory numbers of runs 2 and 3 may include its load.
 - Peak llama-server working set (Windows, mmap pages not all counted): Q3 3.41 GiB both runs, Qwen4 6.56 and 6.55 GiB.
+
+## 2026-12-08 (session 73: Burst 4 gate 2 verdict)
+Owner rating of the s72 pool (MC-18), rated 2026-12-08 from the strip only in one sitting (DECISIONS D32), unblinded by `qwen4_pool.py report` on 2026-12-08. Arms: `qwen4_iq4xs` = Qwen4-35B-A3B-UD-IQ4_XS (two-part GGUF, mmproj-F16.gguf, `--lazy-mode on -ot per_layer_token_embd=CPU`) and `q3_b13042` = Qwen3.6-35B-A3B-UD-Q3_K_XL (mmproj-Qwen3.6-35B-F16.gguf), both llama.cpp b13042 Vulkan, eval runs from commit `a4ab5b58ea` (session 72 above). n = 80 lines, 40 per arm (4 per clip per run). Source: `logs/grounding/judge_check/s72/report.md` (git-ignored).
+
+| arm | n | grounded | rate | Wilson 95% interval | yes / no / unclear | failure types (inv / pose / face / who / unread / named / untyped) |
+|---|---|---|---|---|---|---|
+| qwen4_iq4xs | 40 | 37 | 92.5% | 80.1% to 97.4% | 37 / 2 / 1 | 0 / 0 / 0 / 0 / 1 / 0 / 2 |
+| q3_b13042 | 40 | 34 | 85.0% | 70.9% to 92.9% | 34 / 4 / 2 | 0 / 1 / 0 / 0 / 2 / 2 / 1 |
+
+- Difference, qwen4_iq4xs minus q3_b13042: +7.5 points; Newcombe 95% interval -7.2 to +22.4 points.
+- Gate 2 (D32): **PASS** (lower end > -20 points). The interval includes 0, so Qwen4 is not shown to be better. Decision: D34.
+- Memory, recorded and not deciding: minimum free memory with Qwen4 was 0.37 GB in the s71 app job and 0.04 and 0.03 GB in the s72 eval runs (Q3 on b13042: 1.79 GB in the s71 app job, 2.50 and 0.88 GB in the s72 runs).
