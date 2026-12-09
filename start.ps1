@@ -135,9 +135,22 @@ try {
         if (-not $exe -or -not (Test-Path $exe)) { Fail 'llama-server not found. Set LLAMA_SERVER_PATH in backend\.env.' }
         if (-not $model -or -not (Test-Path $model)) { Fail 'Model not found. Set LLM_MODEL_PATH in backend\.env.' }
         if (-not $mmproj -or -not (Test-Path $mmproj)) { Fail 'mmproj not found. Set LLM_MMPROJ_PATH in backend\.env.' }
+        # Part 1 of a split GGUF (name-00001-of-0000N.gguf): llama-server loads the other parts from the same folder.
+        if ($model -match '^(.*)-00001-of-(\d{5})\.gguf$') {
+            $stem = $Matches[1]; $parts = [int]$Matches[2]
+            foreach ($i in @(2..$parts | Where-Object { $_ -ge 2 })) {
+                $part = '{0}-{1:D5}-of-{2:D5}.gguf' -f $stem, $i, $parts
+                if (-not (Test-Path $part)) { Fail "Split model part $i of $parts is missing: $part (it must sit next to part 1)." }
+            }
+        }
         $llmLog = Join-Path $logDir 'llama-server.log'
-        Write-Host "Starting llama-server (log: $llmLog)"
         $llmArgs = @('-m', $model, '--mmproj', $mmproj, '-c', $ctx, '-np', '1', '-ngl', '99', '--host', $llmHost, '--port', $llmPort, '--jinja')
+        # Extra llama-server arguments, split on whitespace (so none of them can contain a space), after start.ps1's own.
+        $extra = Get-Setting 'LLAMA_EXTRA_ARGS'
+        if ($extra) { $llmArgs += @($extra.Trim() -split '\s+') }
+        $shown = foreach ($a in @($exe) + $llmArgs) { if ("$a" -match '\s') { '"' + $a + '"' } else { "$a" } }
+        Write-Host "llama-server command: $($shown -join ' ')"
+        Write-Host "Starting llama-server (log: $llmLog)"
         $llm = Start-Process -FilePath $exe -ArgumentList $llmArgs -PassThru -WindowStyle Hidden `
             -RedirectStandardOutput $llmLog -RedirectStandardError "$llmLog.err"
         $started += $llm

@@ -149,7 +149,7 @@ Then set `TTS_ENGINE=kokoro` (and `KOKORO_VOICE=af_nicole`, the default voice) i
 | Setting | Default | Meaning |
 |---|---|---|
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TIMEOUT`, `LLM_MAX_TOKENS`, `LLM_TEMPERATURE`, `LLM_ENABLE_THINKING`, `LLM_JSON_SCHEMA` | `http://127.0.0.1:8080/v1`, local, 300 s, 500, 0.8, false, true | LLM endpoint and limits |
-| `LLAMA_SERVER_PATH`, `LLM_MODEL_PATH`, `LLM_MMPROJ_PATH`, `LLM_CTX` | empty, empty, empty, 8192 | Used by `start.ps1` only, to launch llama-server when nothing answers at `LLM_BASE_URL` |
+| `LLAMA_SERVER_PATH`, `LLM_MODEL_PATH`, `LLM_MMPROJ_PATH`, `LLM_CTX`, `LLAMA_EXTRA_ARGS` | empty, empty, empty, 8192, empty | Used by `start.ps1` only, to launch llama-server when nothing answers at `LLM_BASE_URL`. `LLAMA_EXTRA_ARGS` is split on whitespace and added after start.ps1's own arguments (Qwen4: `--lazy-mode on -ot per_layer_token_embd=CPU`, see `.env.example`); for a split GGUF, `LLM_MODEL_PATH` is part 1 and start.ps1 stops if another part is missing. start.ps1 prints the llama-server command it runs |
 | `WINDOW_SECONDS`, `FRAMES_PER_WINDOW`, `FRAME_WIDTH` | 10, 6, 896 | Vision windowing |
 | `MAX_QUIPS_PER_WINDOW`, `MIN_QUIP_GAP_SEC` | 3, 4.5 | Quip budget (4.5 s is about the speech time of an 8-word line) |
 | `TTS_ENGINE`, `PIPER_MODEL_PATH`, `PIPER_LENGTH_SCALE` | edge, models/piper/en_US-lessac-medium.onnx, 0.9 | Speech engine (`edge`, `piper` or `kokoro`) and Piper settings |
