@@ -138,9 +138,11 @@ try {
         # Part 1 of a split GGUF (name-00001-of-0000N.gguf): llama-server loads the other parts from the same folder.
         if ($model -match '^(.*)-00001-of-(\d{5})\.gguf$') {
             $stem = $Matches[1]; $parts = [int]$Matches[2]
-            foreach ($i in @(2..$parts | Where-Object { $_ -ge 2 })) {
-                $part = '{0}-{1:D5}-of-{2:D5}.gguf' -f $stem, $i, $parts
-                if (-not (Test-Path $part)) { Fail "Split model part $i of $parts is missing: $part (it must sit next to part 1)." }
+            if ($parts -ge 2) {  # 2..1 counts down in PowerShell, so a 1-part file would demand a part 2
+                foreach ($i in 2..$parts) {
+                    $part = '{0}-{1:D5}-of-{2:D5}.gguf' -f $stem, $i, $parts
+                    if (-not (Test-Path $part)) { Fail "Split model part $i of $parts is missing: $part (it must sit next to part 1)." }
+                }
             }
         }
         $llmLog = Join-Path $logDir 'llama-server.log'
