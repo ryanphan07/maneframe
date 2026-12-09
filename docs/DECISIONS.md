@@ -242,3 +242,9 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Alternative considered: starting the Qwen4 server by hand (start.ps1 leaves a healthy server alone); a per-model flags file.
 - Why: Qwen4 needs two flags start.ps1 cannot pass; one setting keeps every run reproducible from .env.
 - Tradeoff: an argument containing a space cannot be passed; the packaged launcher does not read the setting.
+
+### D34. Burst 4 closes: Qwen4-35B-A3B UD-IQ4_XS is the development laptop's real-run model
+- Decision: Gate 2 passed in s73: Qwen4 37/40 against Q3 34/40 grounded, Newcombe 95% interval of the difference -7.2 to +22.4 points, lower end above -20. backend\.env on the development laptop points at Qwen4 UD-IQ4_XS, llama.cpp b13042 and LLAMA_EXTRA_ARGS `--lazy-mode on -ot per_layer_token_embd=CPU`. The packaged app keeps Qwen3.6 and b10679 (D11, D13, D20 unchanged). Motion is Burst 5.
+- Alternative considered: keeping Qwen3.6 UD-Q3_K_XL, which is faster (Qwen4 took 1.19 times its time per window in s71) and leaves more free memory.
+- Why: the owner wanted Qwen4 as the real-run model if it is not worse on grounding; D32's rule passed.
+- Tradeoff: about 19% slower per window and as little as 0.03 GB free during runs, so other apps may need closing; the rule cannot show Qwen4 is better.
