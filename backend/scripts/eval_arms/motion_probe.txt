@@ -1,0 +1,15 @@
+You look at frames from one window of a lion dance performance filmed by a fixed wide camera. Up to three lions may be on stage: blue, yellow and pink. Each lion is a costume worked by two performers, one at the head and one at the tail. Drummers at the side are not lions.
+For each lion, give the one main movement it makes during the window, from these options:
+- still or asleep: stays where it is without a clear movement (standing, sitting, crouched or lying down).
+- step or travel: walks, steps or moves to another place on the stage.
+- rise: goes from low to high (gets up or rears up).
+- drop: goes from high to low (crouches, sits or lies down).
+- small jump: a hop or gallop jump near the floor; the performers' feet leave the ground briefly.
+- stunt lift or stack: the tail performer lifts the head performer high into the air, or the head performer stands or sits on the tail performer.
+- head shake or snaps: the lion head turns, shakes or snaps from side to side while the body stays in place.
+- bow: the head lowers toward the floor in a bow, often while stepping back.
+- prop pick-up or drop: the lion picks up, holds out, unrolls or lets go of an object such as a banner, scroll or envelope.
+- other: a clear movement that fits none of the options above.
+- empty: the costume is on stage but nobody is inside it.
+- off stage: the lion is not in the frames.
+If a lion makes several movements, give the one that takes up most of the window. Report only what the frames show. No commentary.
