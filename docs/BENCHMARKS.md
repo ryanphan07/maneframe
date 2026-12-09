@@ -431,3 +431,15 @@ Owner rating of the s72 pool (MC-18), rated 2026-12-08 from the strip only in on
 - Difference, qwen4_iq4xs minus q3_b13042: +7.5 points; Newcombe 95% interval -7.2 to +22.4 points.
 - Gate 2 (D32): **PASS** (lower end > -20 points). The interval includes 0, so Qwen4 is not shown to be better. Decision: D34.
 - Memory, recorded and not deciding: minimum free memory with Qwen4 was 0.37 GB in the s71 app job and 0.04 and 0.03 GB in the s72 eval runs (Q3 on b13042: 1.79 GB in the s71 app job, 2.50 and 0.88 GB in the s72 runs).
+
+## 2026-12-09 (session 74: motion probe smoke, Burst 5)
+Smoke measurement only, no move results (D35: probe answers stay hidden until the owner has labeled). Measured 2026-12-09 on the dev PC (15.65 GB RAM, Radeon 860M): Qwen4-35B-A3B UD-IQ4_XS (two-part GGUF, mmproj-F16.gguf), llama.cpp b13042 Vulkan, started with start.ps1's command from backend\.env (`-c 8192 -np 1 -ngl 99 --jinja --lazy-mode on -ot per_layer_token_embd=CPU`); `motion_probe.py probe --set dev --limit 2`, commit `9cb1a27f05` (clean tree), probe prompt hash `f9ef0838`, 6 frames per window at 896 px, one schema-constrained call per window, thinking off.
+
+| window | clip, range | schema-valid | s/window | prompt tokens |
+|---|---|---|---|---|
+| d01 | hoco2026_01_opening, 0-10 s | yes | 26.3 | 2163 |
+| d02 | hoco2026_01_opening, 10-20 s | yes | 22.3 | 2170 |
+
+- 2 of 2 schema-valid; mean 24.3 s/window; server ready 28.5 s after start (polled /health).
+- Free memory (Win32_OperatingSystem, sampled every 2 s): 6.08 GB at server start, 0.79 GB minimum. Edge closed, a WSL session running; below the brief's 7 GB bar, run at the owner's choice. The s/window may include paging.
+
