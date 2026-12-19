@@ -1,7 +1,8 @@
 """Burst 5 motion eval (scripts/motion_probe.py, D35): window planning, the overlap stop, the label page, the probe call's
-schema and request with and without the OpenCV facts (D36), the facts_rule run, scoring with the D35 checks, and the
---confirm-test refusal. ffmpeg, OpenCV I/O and the LLM are faked."""
+schema and request with and without the OpenCV facts (D36) or the window as video (D37), the facts_rule run, scoring with
+the D35 checks, and the --confirm-test refusal. ffmpeg, OpenCV I/O and the LLM are faked."""
 import asyncio
+import base64
 import json
 import sys
 from pathlib import Path
@@ -328,6 +329,88 @@ def test_facts_run_refuses_the_test_set_and_an_existing_name(tmp_path, monkeypat
     assert "--confirm-test" in capsys.readouterr().err and not (tmp_path / "runs").exists()
     assert mp.main(["--out", str(tmp_path), "facts", "--set", "dev", "--name", "x"]) == 0
     assert mp.main(["--out", str(tmp_path), "facts", "--set", "dev", "--name", "x"]) == 2
+
+
+# --- video input (D37) ---
+
+def test_video_clip_command_crops_scales_and_drops_the_audio():
+    cmd = mp.video_clip_command("ffmpeg", "a.mp4", 10.0, 20.0, (0.1, 0.25, 0.9, 0.75), 896, Path("out.mp4"))
+    assert cmd == ["ffmpeg", "-v", "error", "-y", "-ss", "10.000", "-t", "10.000", "-i", "a.mp4", "-an",
+                   "-vf", "fps=1,crop=iw*0.800000:ih*0.500000:iw*0.100000:ih*0.250000,scale=896:-2",
+                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "out.mp4"]
+    whole = mp.video_clip_command("ffmpeg", "a.mp4", 30.0, 36.6, None, 896, Path("out.mp4"))  # no crop box: the full frame
+    assert whole[whole.index("-vf") + 1] == "fps=1,scale=896:-2" and whole[whole.index("-t") + 1] == "6.600"
+
+
+def fake_video_io(monkeypatch, replies):
+    """fake_probe_io plus ffmpeg: each clip's bytes are its command line."""
+    fake, boxes = fake_probe_io(monkeypatch, replies)
+    cmds = []
+
+    def run(cmd):
+        cmds.append(cmd)
+        Path(cmd[-1]).write_bytes(" ".join(cmd[:-1]).encode())
+
+    monkeypatch.setattr(mp, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(mp, "run_ffmpeg", run)
+    monkeypatch.setattr(vp, "sample_window_frames", lambda *a: pytest.fail("the video arm must not sample stills"))
+    return fake, boxes, cmds
+
+
+def test_probe_with_video_sends_one_text_and_one_video_part_and_records_the_run(tmp_path, monkeypatch, capsys):
+    from app.config import settings
+
+    good = json.dumps({"blue": "rise", "yellow": "rise", "pink": "off stage"})
+    fake, boxes, cmds = fake_video_io(monkeypatch, [good, "", good])
+    mp.write_csv(tmp_path / "windows.csv", mp.WINDOW_FIELDS, make_windows(dev=3, test=1))
+    assert mp.main(["--out", str(tmp_path), "probe", "--set", "dev", "--name", "v1", "--video", "1fps",
+                    "--server-video-args", "--video-fps 1"]) == 0
+    assert boxes == ["a.mp4"] and len(cmds) == 3  # the crop box once per source, one clip per window
+    for i, cmd in enumerate(cmds):
+        assert cmd == mp.video_clip_command("ffmpeg", "a.mp4", 10.0 * i, 10.0 * (i + 1), (0.1, 0.1, 0.9, 0.9), settings.FRAME_WIDTH, Path(cmd[-1]))
+        assert not Path(cmd[-1]).exists()  # the temporary clip is gone
+    req = fake.requests[1]
+    assert req["messages"][0] == {"role": "system", "content": mp.prompt_text()} and req["response_format"] == mp.PROBE_SCHEMA
+    assert (req["temperature"], req["max_tokens"]) == (0.2, 200) and req["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+    clip = " ".join(cmds[1][:-1]).encode()
+    assert req["messages"][1]["content"] == [
+        {"type": "text", "text": "This video covers 10.0s to 20.0s."},
+        {"type": "input_video", "input_video": {"data": base64.b64encode(clip).decode()}}]
+    run = json.loads((tmp_path / "runs" / "v1" / "run.json").read_text(encoding="utf-8"))
+    assert run["input"] == "video_1fps" and run["server_video_args"] == "--video-fps 1" and run["frames_per_window"] == 10
+    assert run["clip_bytes"] == [len(" ".join(c[:-1])) for c in cmds] and len(run["clip_seconds"]) == 3
+    assert run["clip_seconds_per_window"] is not None and "facts" not in run and "errors" not in run
+    assert run["schema_valid"] == 2 and run["prompt_tokens"] == [4321] * 3 and run["prompt_hash"] == mp.prompt_hash(mp.prompt_text())
+    assert not any(move in capsys.readouterr().out for move in mp.OPTIONS)
+
+
+def test_probe_with_video_records_the_server_error_text(tmp_path, monkeypatch):
+    fake, _, _ = fake_video_io(monkeypatch, [])
+
+    async def refuse(**kwargs):
+        raise RuntimeError("video input is not supported")
+
+    fake.create = refuse
+    info = asyncio.run(mp.run_probe(make_windows(dev=2, test=0), "dev", tmp_path / "v", None, video=True))
+    assert info["schema_valid"] == 0 and info["server_video_args"] is None
+    assert info["errors"] == ["d01: RuntimeError: video input is not supported", "d02: RuntimeError: video input is not supported"]
+
+
+def test_probe_refuses_video_and_facts_together(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(mp, "served_model", lambda: pytest.fail("the server must not be asked"))
+    mp.write_csv(tmp_path / "windows.csv", mp.WINDOW_FIELDS, make_windows())
+    with pytest.raises(SystemExit) as stop:
+        mp.main(["--out", str(tmp_path), "probe", "--set", "dev", "--video", "1fps", "--facts", "opencv"])
+    assert stop.value.code == 2 and "not allowed with argument" in capsys.readouterr().err
+    assert not (tmp_path / "runs").exists()
+
+
+def test_probe_without_video_records_no_video_fields(tmp_path, monkeypatch):
+    fake, _ = fake_probe_io(monkeypatch, [json.dumps({"blue": "rise", "yellow": "rise", "pink": "rise"})])
+    monkeypatch.setattr(mp, "find_ffmpeg", lambda: pytest.fail("no clip is cut without --video"))
+    info = asyncio.run(mp.run_probe(make_windows(dev=1, test=0), "dev", tmp_path / "r", None))
+    assert not {"input", "server_video_args", "clip_seconds", "clip_bytes", "clip_seconds_per_window", "errors"} & set(info)
+    assert all(c["type"] != "input_video" for c in fake.requests[0]["messages"][1]["content"])
 
 
 # --- scoring ---
