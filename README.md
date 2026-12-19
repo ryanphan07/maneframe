@@ -11,9 +11,21 @@ Status: v0.3.1 is the current release, downloadable from the Releases page (git 
 ## Highlights
 - A local multimodal LLM (Qwen via llama.cpp) watches 10 s windows of video and writes time-synced commentary; speech by edge-tts, Piper or Kokoro, scheduled so lines never overlap.
 - FastAPI backend with background jobs and WebSocket progress; React/Vite player that plays finished commentary while later parts are still processing.
-- Blind evaluation of commentary grounding (shuffled review, Wilson intervals, a win rule fixed in advance) across prompt, frame and model variants: `docs/research/grounding.md`.
+- Owner-rated blind evaluation (shuffled pools, intervals, win rules fixed in advance) of commentary grounding, a check of an LLM judge against the owner, Modal cloud evals and a LoRA fine-tune of a 9B model, with the results, including the negative ones, in [Results](#results).
 - Measured, not guessed: per-call profiling of local inference, phone-clip conversion cut from 25+ min to about 1 min, a 327 s performance processed end to end in 23 min on Qwen3.6-35B-A3B: `docs/BENCHMARKS.md`.
 - mp4 export (original or vertical 9:16, trim, captions), a portable Windows zip with first-run model download, backend and frontend tests, Playwright browser checks and GitHub Actions CI.
+
+## Results
+
+Each question below had its win rule fixed before the ratings; "grounded" means the owner, looking only at the frames, found the line true to the footage. Numbers are copied from the linked sources.
+
+| Question | Rule fixed beforehand | Result | Source |
+|---|---|---|---|
+| Can an LLM judge stand in for the owner's ratings? (Claude Code judge, rubric v3 then v4, 60 lines each, 2026-11 to 2026-12) | Cohen's kappa bands, DECISIONS D22 | Rubric v3: kappa 0.250 (bootstrap 95% interval 0.032 to 0.455), in the "fix" band. Rubric v4 on 60 fresh lines: kappa 0.34 (0.11 to 0.55), still the "fix" band. The judge was dropped and the owner rates every pool. | [Session 61](docs/research/grounding.md#session-61-judge-check-against-the-owner), [Session 62](docs/research/grounding.md#session-62-rubric-v4-and-a-fresh-judge-check-d23) |
+| Does bf16 on a cloud GPU beat the local quantized 35B? (Qwen3.6-35B-A3B bf16, vLLM on a Modal H200, against UD-Q3_K_XL on this PC, 2026-12-01) | Win only if grounded rate is at least 15 points higher with the Newcombe 95% interval above 0 (D25, D26) | Both arms 26 of 30 grounded (86.7%); difference +0.0 points, Newcombe 95% interval -18.2 to +18.2. Nothing wins. bf16 arm GPU cost $0.483219 for both runs. | [Session 64](docs/research/grounding.md#session-64-burst-2-runs-and-the-owner-rating-pool), [BENCHMARKS](docs/BENCHMARKS.md#2026-12-01-session-64-burst-2-arms-local-q3-and-modal-h200-bf16) |
+| Does a LoRA-tuned 9B beat the untuned 9B? (Q4_K_M GGUFs from the same pipeline, 2026-12-03) | Rule A: tuned beats untuned, interval above 0. Rule B: tuned no more than 20 points below the 35B (D28, D31) | Tuned 29 of 40 (72.5%) against untuned 34 of 40 (85.0%); difference -12.5 points, Newcombe 95% interval -29.8 to +5.6. Rule A and rule B both fail. Training cost on Modal: s66 +$2.18, s67 +$6.87. | [Distillation, section m](docs/research/distillation.md#m-result-s69), [Budget line](docs/research/distillation.md#k-training-s67-2026-12-03) |
+| Is Qwen4-35B-A3B not worse than Qwen3.6? (UD-IQ4_XS against UD-Q3_K_XL, llama.cpp b13042, 2026-12-08) | Gate 2: lower end of the Newcombe 95% interval above -20 points. Gate 1: at most 1.25 times the s/window (D32) | Grounded 37 of 40 (92.5%) against 34 of 40 (85.0%); difference +7.5 points, interval -7.2 to +22.4: passes, not shown better. Gate 1 ratio 1.189 (37.175 s against 31.270 s per window). | [Session 73](docs/BENCHMARKS.md#2026-12-08-session-73-burst-4-gate-2-verdict), [Session 71](docs/BENCHMARKS.md#2026-12-06-session-71-b13042-q3-and-qwen4-burst-4-gate-1) |
+| Does a long clip run end to end? (hoco2026, 326.6 s, Qwen3.6-35B-A3B UD-Q3_K_XL, 2026-11-05) | None; a measurement, not a comparison | Completed in 1397.1 s; 53 quips, 53 with audio, 0 audio overlaps, 33 LLM calls, 0 retries. | [BENCHMARKS](docs/BENCHMARKS.md#2026-11-05-0224-long-clip-hoco2026-327-s-qwen36-35b-a3b) |
 
 ## How it works
 
