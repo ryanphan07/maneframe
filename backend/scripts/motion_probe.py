@@ -14,6 +14,9 @@ Run from the repo root with the venv's python:
         one schema-constrained call per window, frames exactly as eval_commentary.eval_clip takes them; writes
         logs/motion/runs/<name>/probe.csv and run.json. `--set test` also needs --confirm-test (D35: once per arm).
         With --facts opencv, movement facts measured by motion_facts.py (D36) are added as text before the frames.
+        With --video 1fps (D37, not together with --facts) the window goes as one input_video part instead of the frames:
+        cropped, 896 px wide, 1 fps, no audio. llama-server needs ffmpeg and ffprobe on PATH and is started with
+        --video-fps 1; --server-video-args TEXT records its video arguments in run.json.
     python backend/scripts/motion_probe.py facts --set dev --name NAME
         no LLM: the same folder layout from motion_facts.py alone, facts.csv (every feature) and probe.csv (the move its
         fixed rule picks), so `score` works on it. `--set test` needs --confirm-test here too.
@@ -23,6 +26,7 @@ Run from the repo root with the venv's python:
 """
 import argparse
 import asyncio
+import base64
 import csv
 import datetime
 import hashlib
@@ -32,6 +36,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from fractions import Fraction
@@ -70,6 +75,7 @@ NAMED = ["none", "super snaps", "non-stunt jumps", "6 looks (triangles)", "3 bli
 WINDOW_FIELDS = ["wid", "set", "source", "start", "end"]
 LABEL_FIELDS = ["wid", "set", "lion", "main", "second", "named", "note"]
 PROBE_FIELDS = ["wid", "set", "lion", "probe_main", "schema_valid", "seconds", "prompt_tokens"]
+VIDEO_FPS = 1  # D37
 WINDOW_NOTE = "window"  # labels.csv rows with this in the lion column hold the window note only
 GATE = Fraction(65, 100)  # D35: a dev baseline above this stops the burst
 MARGIN = Fraction(20, 100)  # D35: dev +20 check and Rule M
@@ -156,6 +162,21 @@ def label_clip_command(ffmpeg: str, source: str, start: float, end: float, dest:
     return [ffmpeg, "-v", "error", "-y", "-ss", f"{start:.3f}", "-i", source, "-t", f"{end - start:.3f}",
             "-vf", "scale=-2:540", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(dest)]
+
+
+def video_clip_command(ffmpeg: str, source: str, start: float, end: float, box: Optional[Sequence[float]], width: int,
+                       dest: Path) -> List[str]:
+    """One window as the video arm sends it (D37): the probe's crop box, `width` px wide, H.264, no audio. The file itself
+    is 1 fps because llama.cpp b13042 ignores --video-fps for Qwen3-VL projectors: it samples at 2 fps, but never more
+    frames than the file has (mtmd_video_config_init in tools/mtmd/mtmd.cpp)."""
+    filters = [f"fps={VIDEO_FPS}"]
+    if box:
+        x0, y0, x1, y1 = box
+        filters.append(f"crop=iw*{x1 - x0:.6f}:ih*{y1 - y0:.6f}:iw*{x0:.6f}:ih*{y0:.6f}")
+    filters.append(f"scale={width}:-2")
+    return [ffmpeg, "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", source, "-an",
+            "-vf", ",".join(filters), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", str(dest)]
 
 
 def run_ffmpeg(cmd: List[str]) -> None:
@@ -386,14 +407,24 @@ async def probe_window(frames: List[Dict[str, Any]], start: float, end: float, s
                        facts: str = "") -> Tuple[Optional[str], Optional[int]]:
     """One schema-constrained call in eval_commentary.get_facts' pattern: (reply text, prompt tokens). `facts` goes into
     the first text part, before the frames."""
-    from app.config import settings
-    from app.services import llm
-
     intro = f"These frames cover {start:.1f}s to {end:.1f}s." + (f"\n{facts}" if facts else "")
     content: List[Dict[str, object]] = [{"type": "text", "text": intro}]
     for frame in frames:
         content.append({"type": "text", "text": f"Frame at t={frame['timestamp']}s:"})
         content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{frame['image_data']}"}})
+    return await ask(content, system)
+
+
+async def probe_video_window(clip: bytes, start: float, end: float, system: str) -> Tuple[Optional[str], Optional[int]]:
+    """The same call with the window as one video part (D37)."""
+    return await ask([{"type": "text", "text": f"This video covers {start:.1f}s to {end:.1f}s."},
+                      {"type": "input_video", "input_video": {"data": base64.b64encode(clip).decode()}}], system)
+
+
+async def ask(content: List[Dict[str, object]], system: str) -> Tuple[Optional[str], Optional[int]]:
+    from app.config import settings
+    from app.services import llm
+
     response = await llm.llm_client.chat.completions.create(
         model=settings.LLM_MODEL,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
@@ -415,7 +446,8 @@ def served_model() -> str:
         return eval_backends.server_model_id(settings.LLM_BASE_URL, None, http)
 
 
-async def run_probe(windows: List[Row], set_name: str, folder: Path, limit: Optional[int], facts: Optional[str] = None) -> Dict[str, Any]:
+async def run_probe(windows: List[Row], set_name: str, folder: Path, limit: Optional[int], facts: Optional[str] = None,
+                    video: bool = False, server_video_args: Optional[str] = None) -> Dict[str, Any]:
     from app.config import settings
     from app.services import commentary
     from app.services import video_processor as vp
@@ -431,18 +463,34 @@ async def run_probe(windows: List[Row], set_name: str, folder: Path, limit: Opti
     }
     if facts:
         info.update({"facts": facts, "facts_version": mf.facts_version()})
+    if video:
+        info.update({"input": f"video_{VIDEO_FPS}fps", "server_video_args": server_video_args,
+                     "frames_per_window": round(settings.WINDOW_SECONDS * VIDEO_FPS)})
+        ffmpeg = find_ffmpeg()
     folder.mkdir(parents=True, exist_ok=False)
     boxes: Dict[str, Any] = {}
     rows: List[Dict[str, Any]] = []
     secs: List[float] = []
     facts_secs: List[float] = []
+    clip_secs: List[float] = []
+    clip_bytes: List[int] = []
+    errors: List[str] = []
     tokens: List[Optional[int]] = []
     valid = 0
     for r in chosen:
         source, start, end = r["source"], float(r["start"]), float(r["end"])
         if source not in boxes:  # once per source clip, as eval_clip does
             boxes[source] = vp.compute_crop_box(source, vp.get_video_duration(source))
-        frames = vp.sample_window_frames(source, start, end, settings.FRAMES_PER_WINDOW, settings.FRAME_WIDTH, boxes[source])
+        if video:
+            began = time.monotonic()
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / f"{r['wid']}.mp4"
+                run_ffmpeg(video_clip_command(ffmpeg, source, start, end, boxes[source], settings.FRAME_WIDTH, dest))
+                clip = dest.read_bytes()
+            clip_secs.append(round(time.monotonic() - began, 2))
+            clip_bytes.append(len(clip))
+        else:
+            frames = vp.sample_window_frames(source, start, end, settings.FRAMES_PER_WINDOW, settings.FRAME_WIDTH, boxes[source])
         text = ""
         if facts:
             began = time.monotonic()
@@ -451,11 +499,15 @@ async def run_probe(windows: List[Row], set_name: str, folder: Path, limit: Opti
         began = time.monotonic()
         answer, prompt_tokens = None, None
         try:
-            content, prompt_tokens = await probe_window(frames, start, end, system, text)
+            if video:
+                content, prompt_tokens = await probe_video_window(clip, start, end, system)
+            else:
+                content, prompt_tokens = await probe_window(frames, start, end, system, text)
             answer = parse_answer(content)
         except Exception as exc:
             if commentary.is_unreachable(exc):
                 raise
+            errors.append(f"{r['wid']}: {type(exc).__name__}: {str(exc)[:500]}")  # the server's error text, never an answer
             print(f"  {r['wid']}: call failed ({type(exc).__name__})", file=sys.stderr)
         seconds = round(time.monotonic() - began, 1)
         secs.append(seconds)
@@ -474,6 +526,11 @@ async def run_probe(windows: List[Row], set_name: str, folder: Path, limit: Opti
                  "finished": datetime.datetime.now().isoformat(timespec="seconds")})
     if facts:
         info.update({"facts_seconds": facts_secs, "facts_seconds_per_window": round(statistics.mean(facts_secs), 2) if facts_secs else None})
+    if video:
+        info.update({"clip_seconds": clip_secs, "clip_bytes": clip_bytes,
+                     "clip_seconds_per_window": round(statistics.mean(clip_secs), 2) if clip_secs else None})
+    if errors:
+        info["errors"] = errors
     write_csv(folder / "probe.csv", PROBE_FIELDS, rows)
     (folder / "run.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
     print(f"{valid} of {len(chosen)} windows schema-valid; {info['seconds_per_window']} s per window; in {folder}")
@@ -657,7 +714,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--set", choices=("dev", "test"), required=True)
     p.add_argument("--name", help="run name (default: a timestamp)")
     p.add_argument("--limit", type=int, help="only the first N windows of the set (smoke runs; score refuses partial runs)")
-    p.add_argument("--facts", choices=("opencv",), help="add movement facts measured by motion_facts.py to the input (D36)")
+    arm = p.add_mutually_exclusive_group()
+    arm.add_argument("--facts", choices=("opencv",), help="add movement facts measured by motion_facts.py to the input (D36)")
+    arm.add_argument("--video", choices=(f"{VIDEO_FPS}fps",), help="send each window as one video part instead of frames (D37)")
+    p.add_argument("--server-video-args", help="with --video: llama-server's video arguments, recorded in run.json")
     p.add_argument("--confirm-test", action="store_true", help="required with --set test: each arm is probed on test once (D35)")
     f = sub.add_parser("facts", help="the OpenCV facts and the fixed rule's move per lion, no LLM (D36)")
     f.add_argument("--set", choices=("dev", "test"), required=True)
@@ -696,7 +756,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if a.cmd == "facts":
             run_facts(windows, a.set, folder)
         else:
-            asyncio.run(run_probe(windows, a.set, folder, a.limit, a.facts))
+            asyncio.run(run_probe(windows, a.set, folder, a.limit, a.facts, bool(a.video), a.server_video_args))
         return 0
     labels_path = a.labels or a.out / "labels.csv"
     if not labels_path.is_file():
