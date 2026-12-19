@@ -443,3 +443,19 @@ Smoke measurement only, no move results (D35: probe answers stay hidden until th
 - 2 of 2 schema-valid; mean 24.3 s/window; server ready 28.5 s after start (polled /health).
 - Free memory (Win32_OperatingSystem, sampled every 2 s): 6.08 GB at server start, 0.79 GB minimum. Edge closed, a WSL session running; below the brief's 7 GB bar, run at the owner's choice. The s/window may include paging.
 
+## 2026-12-19 (session 75: motion dev runs before the labels, Burst 5)
+Run measurements only, no move results (D35, D36: answers, facts and rule output stay hidden until the owner has labeled; nothing is scored yet). Measured 2026-12-19, 03:51 to 04:18, on the dev PC (15.65 GB RAM, Radeon 860M): `motion_probe.py` on the 20 dev windows, commit `ac201cfaee` (clean tree) for all five runs, Qwen4-35B-A3B UD-IQ4_XS (two-part GGUF, mmproj-F16.gguf), llama.cpp b13042 Vulkan, start.ps1's arguments (`-c 8192 -np 1 -ngl 99 --jinja --lazy-mode on -ot per_layer_token_embd=CPU`), probe prompt hash `f9ef0838`, facts_version `ef5ab268`, 6 frames per window at 896 px, thinking off, temperature 0.2. One llama-server for the four probe runs, ready 40.7 s after start (polled /health), no restart. **Every s/window figure: measured with other sessions running** (WSL sessions, Docker Desktop and Edge open; the owner's choice).
+
+| Run | Input | Windows attempted | Schema-valid | s/window mean (min to max) | Prompt tokens mean (max) | Facts extraction s/window mean (max) | Free memory at run start, minimum |
+|---|---|---|---|---|---|---|---|
+| s75_base_r1 | 6 frames | 20 | 20 | 30.3 (21.3 to 43.3) | 2270.2 (2842) | none | 1.20 GB, 0.02 GB |
+| s75_base_r2 | 6 frames | 20 | 20 | 5.8 (3.6 to 9.2), cached prompts | 2270.2 (2842) | none | 0.57 GB, 0.18 GB |
+| s75_facts_r1 | 6 frames + facts text | 20 | 20 | 27.1 (20.1 to 33.1) | 2432.4 (3024) | 1.54 (2.32) | 0.75 GB, 0.00 GB |
+| s75_facts_r2 | 6 frames + facts text | 20 | 20 | 4.7 (3.8 to 7.0), cached prompts | 2432.4 (3024) | 1.72 (2.11) | 0.13 GB, 0.00 GB |
+| s75_facts_rule | OpenCV only, no LLM | 20 | 20 (rule answer for 60 of 60 lion-windows) | no LLM call | none | 1.40 (1.88) | 8.34 GB, 8.22 GB (llama-server stopped) |
+
+- Run 2 of each arm is not a cold timing: the server kept run 1's prompts in its prompt cache and evaluated 4 prompt tokens per call (40 of the 80 calls, server log). Use run 1 for s/window.
+- The facts text adds 162.3 prompt tokens per window on average (facts run 1 minus base run 1; about 100 was planned).
+- s/window is the LLM call only; frame sampling and facts extraction come on top, as in session 74.
+- Free memory (available physical memory, sampled every 2 s) was 2.57 GB before llama-server started, far below the 7 GB target; minimum over the session 0.00 GB (rounded to 2 decimals). Base run 1 against facts run 1 is therefore not a clean speed comparison.
+- Sources: `logs/motion/runs/s75_*/run.json`, `logs/motion/s75/` (driver, server and memory logs), all git-ignored.
