@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `start.ps1`: new `LLAMA_EXTRA_ARGS` setting appends extra arguments to the llama-server command (D33, s71). For a split GGUF (`-00001-of-0000N.gguf`), it checks that every part exists before starting, including the s72 fix so a 1-of-1 file is no longer treated as missing parts. It prints the llama-server command it runs. The packaged launcher does not read `LLAMA_EXTRA_ARGS`.
 - Launcher: when the model that failed to load is already the smallest in `models.json`, the out-of-memory message no longer tells the user to choose 9; it says: "This PC could not load <model>, the smallest model: not enough graphics memory. Close other programs and start Maneframe again." Other models keep the old text. Internal: `recommend()` lost its unused `gpu_bytes` parameter. No API changes.
 
 ## v0.3.1 (tagged 2026-11-13)
