@@ -23,8 +23,8 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_DIR = BACKEND_DIR.parent
 ENV_FILE = BACKEND_DIR / ".env"
 
-BACKENDS = ("local", "modal", "modal_vllm", "openrouter")
-MODAL_BACKENDS = ("modal", "modal_vllm")  # billed per GPU second
+BACKENDS = ("local", "modal_vllm", "openrouter")
+MODAL_BACKENDS = ("modal_vllm",)  # billed per GPU second
 ARM_FIELDS = ["arm", "backend", "model_id", "provider", "quantization", "commit"]
 LLAMA_GGUF = "Qwen3.6-35B-A3B-UD-Q3_K_XL"  # what both llama-server arms must serve (local: unless --expect-gguf)
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -39,9 +39,8 @@ VLLM_READY_TIMEOUT = 1800.0  # seconds: about 72 GB of weights are loaded on a c
 LLAMA_READY_TIMEOUT = 900.0
 OPENROUTER_KEY_ENV = "OPENROUTER_API_KEY"
 MODAL_KEY_ENV = "MODAL_LLAMA_API_KEY"
-MODAL_URL_ENV = "MODAL_LLAMA_BASE_URL"
 LOCAL_PROVIDERS = {
-    "local": "llama-server, this PC", "modal": "Modal L4, llama-server", "modal_vllm": "Modal H200, vLLM",
+    "local": "llama-server, this PC", "modal_vllm": "Modal H200, vLLM",
 }
 FATAL_STATUSES = (401, 402, 403, 404)  # bad key, no credit, refused, no such model or endpoint: retrying cannot help
 COST_NOTE = (
@@ -99,13 +98,10 @@ def resolve_backend(
         spec = BackendSpec(name, base_url or settings.LLM_BASE_URL, model, api_key_env, dict(extra_body or {}),
                            own_client=bool(base_url or api_key_env))
     elif name in MODAL_BACKENDS:
-        if name == "modal":
-            url = base_url or env(MODAL_URL_ENV) or ("<" + MODAL_URL_ENV + ">/v1" if dry_run else None)
-            hint = f" (or {MODAL_URL_ENV} in backend/.env)"
-        else:  # its own deployment: the llama-server URL in .env is never used for it
-            url = base_url or ("<vLLM endpoint>/v1" if dry_run else None)
-            hint = ""
-            model = model or VLLM_MODEL  # vLLM answers only to the name it serves
+        # its own deployment: the llama-server URL in .env is never used for it
+        url = base_url or ("<vLLM endpoint>/v1" if dry_run else None)
+        hint = ""
+        model = model or VLLM_MODEL  # vLLM answers only to the name it serves
         if not url:
             raise ValueError(f"The {name} backend needs --base-url{hint}, ending in /v1")
         if not url.rstrip("/").endswith("/v1"):

@@ -45,4 +45,4 @@ def test_the_flag_needs_an_arm_the_local_backend_and_a_name(monkeypatch, clip, t
     assert "--backend local" in capsys.readouterr().err
     assert run_main(monkeypatch, *base, " ", "--arm", "a") == 2 and "GGUF name" in capsys.readouterr().err
     with pytest.raises(ValueError, match="local backend"):
-        eb.ArmRun("m", eb.resolve_backend("modal", base_url="https://w/v1"), "c", 0.1, expect_gguf="x")
+        eb.ArmRun("m", eb.resolve_backend("modal_vllm", base_url="https://w/v1"), "c", 0.1, expect_gguf="x")

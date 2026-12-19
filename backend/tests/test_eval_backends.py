@@ -182,7 +182,7 @@ def test_local_arm_without_a_server_stops_before_any_call(monkeypatch, clip, tmp
 
 
 @pytest.mark.parametrize("extra", [
-    ["--backend", "openrouter"], ["--backend", "modal"], ["--model", "other"], ["--base-url", "http://x/v1"],
+    ["--backend", "openrouter"], ["--backend", "modal_vllm"], ["--model", "other"], ["--base-url", "http://x/v1"],
     ["--extra-body", "{}"], ["--api-key-env", "X"],
 ])
 def test_backend_options_need_an_arm_name(monkeypatch, clip, tmp_path, extra, capsys):
@@ -377,53 +377,6 @@ def test_modal_cost_arithmetic():
     assert eb.modal_cost(0.0002, 1.0, 1.0, [])["usd_per_window"] is None
 
 
-@pytest.mark.parametrize("rate", [None, 0.0, -1.0])
-def test_modal_needs_a_price(rate):
-    spec = eb.resolve_backend("modal", base_url="https://w/v1", env=lambda name: None)
-    with pytest.raises(ValueError, match="--l4-usd-per-second"):
-        eb.ArmRun("m", spec, "c", rate)
-
-
-def test_modal_base_url_comes_from_the_argument_or_the_env_name():
-    assert eb.resolve_backend("modal", env={"MODAL_LLAMA_BASE_URL": "https://e/v1/"}.get).base_url == "https://e/v1"
-    spec = eb.resolve_backend("modal", base_url="https://a/v1", env=lambda name: pytest.fail("not needed"))
-    assert (spec.base_url, spec.api_key_env, spec.extra_body, spec.drop_body_keys) == ("https://a/v1", "MODAL_LLAMA_API_KEY", {}, ())
-    with pytest.raises(ValueError, match="--base-url"):
-        eb.resolve_backend("modal", env=lambda name: None)
-    with pytest.raises(ValueError, match="/v1"):
-        eb.resolve_backend("modal", base_url="https://a", env=lambda name: None)
-
-
-def test_modal_arm_run_records_cold_start_cost_and_columns(monkeypatch, clip, tmp_path):
-    monkeypatch.setenv("MODAL_LLAMA_API_KEY", FAKE_KEY)
-    bodies, probes = [], []
-
-    def chat(request):
-        assert str(request.url) == "https://w.modal.run/v1/chat/completions"
-        assert request.headers["authorization"] == f"Bearer {FAKE_KEY}"
-        bodies.append(json.loads(request.content))
-        return httpx.Response(200, json=completion(provider=None, cost=None, model=GGUF))
-
-    def get(request):
-        probes.append(request.url.path)
-        return httpx.Response(200) if request.url.path == "/health" else model_list("/models/Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf")
-
-    mock_sdk(monkeypatch, chat)
-    mock_get(monkeypatch, get)
-    assert run_main(monkeypatch, "--clip", clip, "--out-dir", tmp_path / "out", "--arm", "modal_l4", "--backend", "modal",
-                    "--base-url", "https://w.modal.run/v1", "--l4-usd-per-second", "0.0002", "--rate-date", "2026-12-01") == 0
-    assert probes == ["/health", "/v1/models"]
-    assert bodies[0]["model"] == "local" and bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
-    assert "provider" not in bodies[0]
-    _, rows, stats = outputs(tmp_path / "out")
-    assert {(r["backend"], r["model_id"], r["provider"], r["quantization"]) for r in rows} == {
-        ("modal", "Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf", "Modal L4, llama-server", "UD-Q3_K_XL")}
-    cost = stats["arm"]["cost"]
-    assert cost["usd_per_gpu_second"] == 0.0002 and cost["rate_date"] == "2026-12-01" and cost["windows"] == 2
-    assert cost["gpu_seconds"] == pytest.approx(cost["cold_start_seconds"] + cost["run_seconds"], abs=0.15)
-    assert cost["cold_start_seconds"] >= 0 and cost["total_usd"] >= 0
-
-
 # --- full precision on Modal (vLLM, D26) ------------------------------------------------------------------------------
 
 VLLM_URL = "https://v.modal.run/v1"
@@ -532,7 +485,6 @@ def test_vllm_backend_defaults_and_requirements():
     with pytest.raises(ValueError, match="--gpu-usd-per-second"):
         eb.ArmRun("v", spec, "c")
     assert eb.resolve_backend("modal_vllm", dry_run=True).base_url == "<vLLM endpoint>/v1"
-    assert not eb.resolve_backend("modal", base_url="https://a/v1").require_schema
 
 
 def test_gpu_price_is_refused_for_backends_without_a_gpu_bill(monkeypatch, clip, tmp_path, capsys):
