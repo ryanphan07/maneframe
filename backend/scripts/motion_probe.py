@@ -13,6 +13,10 @@ Run from the repo root with the venv's python:
     python backend/scripts/motion_probe.py probe --set dev [--limit N] [--name NAME]
         one schema-constrained call per window, frames exactly as eval_commentary.eval_clip takes them; writes
         logs/motion/runs/<name>/probe.csv and run.json. `--set test` also needs --confirm-test (D35: once per arm).
+        With --facts opencv, movement facts measured by motion_facts.py (D36) are added as text before the frames.
+    python backend/scripts/motion_probe.py facts --set dev --name NAME
+        no LLM: the same folder layout from motion_facts.py alone, facts.csv (every feature) and probe.csv (the move its
+        fixed rule picks), so `score` works on it. `--set test` needs --confirm-test here too.
     python backend/scripts/motion_probe.py score --run NAME [--against BASELINE_RUN]
         hit rate and false-move rate with Wilson intervals; with --against, the difference (Newcombe), the dev gate and
         +20 check, or Rule M on test. Exits 1 until every window of the set is labeled.
@@ -42,6 +46,7 @@ sys.path.insert(0, str(BACKEND_DIR / "scripts"))
 import blind_review as br  # noqa: E402
 import eval_backends  # noqa: E402
 import eval_commentary as ev  # noqa: E402
+import motion_facts as mf  # noqa: E402
 import owner_pool as op  # noqa: E402
 
 OUT_DIR = REPO_DIR / "logs" / "motion"
@@ -377,12 +382,15 @@ def parse_answer(content: Optional[str]) -> Optional[Dict[str, str]]:
     return {l: data[l] for l in LIONS}
 
 
-async def probe_window(frames: List[Dict[str, Any]], start: float, end: float, system: str) -> Tuple[Optional[str], Optional[int]]:
-    """One schema-constrained call in eval_commentary.get_facts' pattern: (reply text, prompt tokens)."""
+async def probe_window(frames: List[Dict[str, Any]], start: float, end: float, system: str,
+                       facts: str = "") -> Tuple[Optional[str], Optional[int]]:
+    """One schema-constrained call in eval_commentary.get_facts' pattern: (reply text, prompt tokens). `facts` goes into
+    the first text part, before the frames."""
     from app.config import settings
     from app.services import llm
 
-    content: List[Dict[str, object]] = [{"type": "text", "text": f"These frames cover {start:.1f}s to {end:.1f}s."}]
+    intro = f"These frames cover {start:.1f}s to {end:.1f}s." + (f"\n{facts}" if facts else "")
+    content: List[Dict[str, object]] = [{"type": "text", "text": intro}]
     for frame in frames:
         content.append({"type": "text", "text": f"Frame at t={frame['timestamp']}s:"})
         content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{frame['image_data']}"}})
@@ -407,7 +415,7 @@ def served_model() -> str:
         return eval_backends.server_model_id(settings.LLM_BASE_URL, None, http)
 
 
-async def run_probe(windows: List[Row], set_name: str, folder: Path, limit: Optional[int]) -> Dict[str, Any]:
+async def run_probe(windows: List[Row], set_name: str, folder: Path, limit: Optional[int], facts: Optional[str] = None) -> Dict[str, Any]:
     from app.config import settings
     from app.services import commentary
     from app.services import video_processor as vp
@@ -421,10 +429,13 @@ async def run_probe(windows: List[Row], set_name: str, folder: Path, limit: Opti
         "frame_width": settings.FRAME_WIDTH, "window_seconds": settings.WINDOW_SECONDS, "limit": limit,
         "windows": len(chosen), "temperature": 0.2,
     }
+    if facts:
+        info.update({"facts": facts, "facts_version": mf.facts_version()})
     folder.mkdir(parents=True, exist_ok=False)
     boxes: Dict[str, Any] = {}
     rows: List[Dict[str, Any]] = []
     secs: List[float] = []
+    facts_secs: List[float] = []
     tokens: List[Optional[int]] = []
     valid = 0
     for r in chosen:
@@ -432,10 +443,15 @@ async def run_probe(windows: List[Row], set_name: str, folder: Path, limit: Opti
         if source not in boxes:  # once per source clip, as eval_clip does
             boxes[source] = vp.compute_crop_box(source, vp.get_video_duration(source))
         frames = vp.sample_window_frames(source, start, end, settings.FRAMES_PER_WINDOW, settings.FRAME_WIDTH, boxes[source])
+        text = ""
+        if facts:
+            began = time.monotonic()
+            text = mf.facts_text(mf.window_features(source, start, end, boxes[source]))
+            facts_secs.append(round(time.monotonic() - began, 2))
         began = time.monotonic()
         answer, prompt_tokens = None, None
         try:
-            content, prompt_tokens = await probe_window(frames, start, end, system)
+            content, prompt_tokens = await probe_window(frames, start, end, system, text)
             answer = parse_answer(content)
         except Exception as exc:
             if commentary.is_unreachable(exc):
@@ -456,9 +472,50 @@ async def run_probe(windows: List[Row], set_name: str, folder: Path, limit: Opti
                  "seconds": secs, "prompt_tokens": tokens,
                  "prompt_tokens_mean": round(statistics.mean(known), 1) if known else None,
                  "finished": datetime.datetime.now().isoformat(timespec="seconds")})
+    if facts:
+        info.update({"facts_seconds": facts_secs, "facts_seconds_per_window": round(statistics.mean(facts_secs), 2) if facts_secs else None})
     write_csv(folder / "probe.csv", PROBE_FIELDS, rows)
     (folder / "run.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
     print(f"{valid} of {len(chosen)} windows schema-valid; {info['seconds_per_window']} s per window; in {folder}")
+    return info
+
+
+def run_facts(windows: List[Row], set_name: str, folder: Path) -> Dict[str, Any]:
+    """The facts_rule arm: facts.csv, probe.csv and run.json in `folder`, from motion_facts.py alone. facts.csv stays in the
+    run folder, next to the answers the owner must not open before labeling."""
+    from app.services import video_processor as vp
+
+    chosen = [r for r in windows if r["set"] == set_name]
+    info: Dict[str, Any] = {
+        "name": folder.name, "set": set_name, "arm": "facts_rule", "started": datetime.datetime.now().isoformat(timespec="seconds"),
+        "commit": eval_backends.git_commit(), "model_id": "none (OpenCV rule)", "facts": "opencv",
+        "facts_version": mf.facts_version(), "sample_fps": mf.SAMPLE_FPS, "windows": len(chosen),
+    }
+    folder.mkdir(parents=True, exist_ok=False)
+    boxes: Dict[str, Any] = {}
+    rows: List[Dict[str, Any]] = []
+    features: List[Dict[str, Any]] = []
+    secs: List[float] = []
+    for r in chosen:
+        source = r["source"]
+        if source not in boxes:
+            boxes[source] = vp.compute_crop_box(source, vp.get_video_duration(source))
+        began = time.monotonic()
+        found = mf.window_features(source, float(r["start"]), float(r["end"]), boxes[source])
+        seconds = round(time.monotonic() - began, 2)
+        secs.append(seconds)
+        for lion in LIONS:
+            features.append({"wid": r["wid"], "set": set_name, "lion": lion, **{k: round(v, 4) for k, v in found[lion].items()}})
+            rows.append({"wid": r["wid"], "set": set_name, "lion": lion, "probe_main": mf.rule_move(found[lion]),
+                         "schema_valid": "yes", "seconds": seconds, "prompt_tokens": ""})
+        # Timing only, as in run_probe: features and rule moves must not reach the owner before labeling (D35).
+        print(f"  {r['wid']}: {seconds} s", flush=True)
+    info.update({"schema_valid": len(chosen), "seconds_per_window": round(statistics.mean(secs), 2) if secs else None,
+                 "seconds": secs, "finished": datetime.datetime.now().isoformat(timespec="seconds")})
+    write_csv(folder / "facts.csv", ["wid", "set", "lion", *mf.FEATURES], features)
+    write_csv(folder / "probe.csv", PROBE_FIELDS, rows)
+    (folder / "run.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
+    print(f"{len(chosen)} windows measured; {info['seconds_per_window']} s per window; in {folder}")
     return info
 
 
@@ -600,7 +657,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--set", choices=("dev", "test"), required=True)
     p.add_argument("--name", help="run name (default: a timestamp)")
     p.add_argument("--limit", type=int, help="only the first N windows of the set (smoke runs; score refuses partial runs)")
+    p.add_argument("--facts", choices=("opencv",), help="add movement facts measured by motion_facts.py to the input (D36)")
     p.add_argument("--confirm-test", action="store_true", help="required with --set test: each arm is probed on test once (D35)")
+    f = sub.add_parser("facts", help="the OpenCV facts and the fixed rule's move per lion, no LLM (D36)")
+    f.add_argument("--set", choices=("dev", "test"), required=True)
+    f.add_argument("--name", required=True, help="run name")
+    f.add_argument("--confirm-test", action="store_true", help="required with --set test: each arm is probed on test once (D35)")
     s = sub.add_parser("score", help="hit rate, false moves and the D35 checks")
     s.add_argument("--run", required=True)
     s.add_argument("--against", help="the baseline run to compare with")
@@ -621,7 +683,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if a.cmd == "page":
         write_page(a.out)
         return 0
-    if a.cmd == "probe":
+    if a.cmd in ("probe", "facts"):
         if a.set == "test" and not a.confirm_test:
             print("Refusing --set test without --confirm-test: the test windows are probed once per arm, in the test session (D35).", file=sys.stderr)
             return 2
@@ -630,7 +692,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         if folder.exists():
             print(f"{folder} already exists; pick another --name", file=sys.stderr)
             return 2
-        asyncio.run(run_probe(read_csv(a.out / "windows.csv"), a.set, folder, a.limit))
+        windows = read_csv(a.out / "windows.csv")
+        if a.cmd == "facts":
+            run_facts(windows, a.set, folder)
+        else:
+            asyncio.run(run_probe(windows, a.set, folder, a.limit, a.facts))
         return 0
     labels_path = a.labels or a.out / "labels.csv"
     if not labels_path.is_file():

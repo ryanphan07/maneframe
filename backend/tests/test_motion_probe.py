@@ -1,5 +1,6 @@
 """Burst 5 motion eval (scripts/motion_probe.py, D35): window planning, the overlap stop, the label page, the probe call's
-schema and request, scoring with the D35 checks, and the --confirm-test refusal. ffmpeg, OpenCV I/O and the LLM are faked."""
+schema and request with and without the OpenCV facts (D36), the facts_rule run, scoring with the D35 checks, and the
+--confirm-test refusal. ffmpeg, OpenCV I/O and the LLM are faked."""
 import asyncio
 import json
 import sys
@@ -11,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import eval_commentary as ev  # noqa: E402
+import motion_facts as mf  # noqa: E402
 import motion_probe as mp  # noqa: E402
 import owner_pool as op  # noqa: E402
 from app.services import video_processor as vp  # noqa: E402
@@ -244,6 +246,88 @@ def test_confirm_test_lets_the_test_set_run(tmp_path, monkeypatch):
     mp.write_csv(tmp_path / "windows.csv", mp.WINDOW_FIELDS, make_windows(dev=2, test=3))
     assert mp.main(["--out", str(tmp_path), "probe", "--set", "test", "--confirm-test", "--name", "t1"]) == 0
     assert {r["wid"] for r in mp.read_csv(tmp_path / "runs" / "t1" / "probe.csv")} == {"t01", "t02", "t03"}
+
+
+# --- OpenCV facts (D36) ---
+
+def lion_values(**over):
+    return {**{name: 0.0 for name in mf.FEATURES}, "presence": 1.0, "top_max": 0.5, **over}
+
+
+def fake_features(monkeypatch):
+    """window_features without video: yellow travels in windows that start at 0 s, pink is never seen, blue stands still."""
+    calls = []
+
+    def features(source, start, end, box):
+        calls.append((source, start, end, box))
+        return {"blue": lion_values(), "yellow": lion_values(travel_path=0.4 if start == 0 else 0.0, travel_net=0.3),
+                "pink": lion_values(presence=0.0)}
+
+    monkeypatch.setattr(mf, "window_features", features)
+    return calls
+
+
+def test_probe_with_facts_puts_the_text_before_the_frames_and_records_it(tmp_path, monkeypatch):
+    good = json.dumps({"blue": "rise", "yellow": "rise", "pink": "off stage"})
+    fake, _ = fake_probe_io(monkeypatch, [good, good])
+    calls = fake_features(monkeypatch)
+    mp.write_csv(tmp_path / "windows.csv", mp.WINDOW_FIELDS, make_windows(dev=2, test=1))
+    assert mp.main(["--out", str(tmp_path), "probe", "--set", "dev", "--name", "f1", "--facts", "opencv"]) == 0
+    assert calls == [("a.mp4", 0.0, 10.0, (0.1, 0.1, 0.9, 0.9)), ("a.mp4", 10.0, 20.0, (0.1, 0.1, 0.9, 0.9))]  # the probe's crop box
+    content = fake.requests[0]["messages"][1]["content"]
+    lines = content[0]["text"].splitlines()
+    assert lines[0] == "These frames cover 0.0s to 10.0s." and lines[1] == mf.FACTS_HEAD
+    assert [line.split(":")[0] for line in lines[2:]] == ["blue", "yellow", "pink"] and "moved 40% of the width" in lines[3]
+    assert not any(mf.FACTS_HEAD in c.get("text", "") for c in content[1:])
+    assert fake.requests[0]["messages"][0]["content"] == mp.prompt_text() and fake.requests[0]["response_format"] == mp.PROBE_SCHEMA
+    run = json.loads((tmp_path / "runs" / "f1" / "run.json").read_text(encoding="utf-8"))
+    assert run["facts"] == "opencv" and run["facts_version"] == mf.facts_version() and len(run["facts_seconds"]) == 2
+    assert run["prompt_hash"] == mp.prompt_hash(mp.prompt_text())
+
+
+def test_probe_without_facts_is_unchanged(tmp_path, monkeypatch):
+    fake, _ = fake_probe_io(monkeypatch, [json.dumps({"blue": "rise", "yellow": "rise", "pink": "rise"})])
+    monkeypatch.setattr(mf, "window_features", lambda *a: pytest.fail("facts must not be measured"))
+    info = asyncio.run(mp.run_probe(make_windows(dev=1, test=0), "dev", tmp_path / "r", None))
+    assert fake.requests[0]["messages"][1]["content"][0]["text"] == "These frames cover 0.0s to 10.0s."
+    assert not any(k.startswith("facts") for k in info)
+
+
+def test_facts_run_is_scored_like_a_probe_run_and_prints_no_moves(tmp_path, monkeypatch, capsys):
+    boxes = fake_probe_io(monkeypatch, [])[1]
+    fake_features(monkeypatch)
+    monkeypatch.setattr(mp, "served_model", lambda: pytest.fail("no LLM in the facts run"))
+    windows = make_windows(dev=3, test=2)
+    mp.write_csv(tmp_path / "windows.csv", mp.WINDOW_FIELDS, windows)
+    assert mp.main(["--out", str(tmp_path), "facts", "--set", "dev", "--name", "rule"]) == 0
+    printed = capsys.readouterr().out
+    assert "3 windows measured" in printed and not any(move in printed for move in mp.OPTIONS) and "travel" not in printed
+    assert boxes == ["a.mp4"]
+    folder = tmp_path / "runs" / "rule"
+    rows = mp.read_csv(folder / "probe.csv")
+    assert list(rows[0]) == mp.PROBE_FIELDS and len(rows) == 9
+    assert [r["probe_main"] for r in rows[:3]] == [mp.STILL, "step or travel", mp.OFF]
+    assert {r["schema_valid"] for r in rows} == {"yes"} and {r["prompt_tokens"] for r in rows} == {""}
+    facts = mp.read_csv(folder / "facts.csv")
+    assert list(facts[0]) == ["wid", "set", "lion", *mf.FEATURES] and len(facts) == 9 and facts[1]["travel_path"] == "0.4"
+    run = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    assert run["arm"] == "facts_rule" and run["facts_version"] == mf.facts_version() and run["windows"] == run["schema_valid"] == 3
+    assert mp.main(["--out", str(tmp_path), "score", "--run", "rule"]) == 1  # no labels yet
+    assert "No labels at" in capsys.readouterr().out
+    labels = labels_for(windows, {("d01", "yellow"): "step or travel", ("d02", "yellow"): "step or travel", ("d03", "pink"): mp.OFF})
+    mp.write_csv(tmp_path / "labels.csv", mp.LABEL_FIELDS, labels)
+    assert mp.main(["--out", str(tmp_path), "score", "--run", "rule"]) == 0
+    assert "1 of 2 = 50.0%" in (folder / "score.md").read_text(encoding="utf-8")
+
+
+def test_facts_run_refuses_the_test_set_and_an_existing_name(tmp_path, monkeypatch, capsys):
+    fake_probe_io(monkeypatch, [])
+    fake_features(monkeypatch)
+    mp.write_csv(tmp_path / "windows.csv", mp.WINDOW_FIELDS, make_windows())
+    assert mp.main(["--out", str(tmp_path), "facts", "--set", "test", "--name", "x"]) == 2
+    assert "--confirm-test" in capsys.readouterr().err and not (tmp_path / "runs").exists()
+    assert mp.main(["--out", str(tmp_path), "facts", "--set", "dev", "--name", "x"]) == 0
+    assert mp.main(["--out", str(tmp_path), "facts", "--set", "dev", "--name", "x"]) == 2
 
 
 # --- scoring ---
