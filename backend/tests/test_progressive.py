@@ -190,3 +190,43 @@ async def test_a_shift_is_logged_once_across_windows(monkeypatch, three_windows,
     with caplog.at_level("INFO", logger="maneframe.commentary"):
         await commentary_module.process_video_commentary("v.mp4", partial_cb=lambda p: None)
     assert caplog.text.count("Shifting quip") == 1
+
+
+# ---- lines that would run past the end of the video ----
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("last_window,want", [
+    ([q(23, "c"), q(29, "d")], [1.0, 11.0, 23.0, 27.0]),  # moved earlier to finish at 30 s
+    ([q(24, "c"), q(29.5, "d")], [1.0, 11.0, 24.0]),      # would need more than MAX_SHIFT_SEC: dropped
+])
+async def test_late_lines_agree_between_partial_and_final(monkeypatch, three_windows, last_window, want):
+    replies = [[q(1, "a")], [q(11, "b")], last_window]
+    set_replies(monkeypatch, replies)
+    partials = []
+    result = await commentary_module.process_video_commentary("v.mp4", partial_cb=partials.append)
+    assert [x.timestamp for x in result.quips] == want
+    final = [x.model_dump() for x in result.quips]
+    assert final == old_flow(replies)
+    assert all(x.model_dump() in final for p in partials for x in p.quips)
+    assert [x.model_dump() for x in partials[-1].quips] == final
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("later,want", [
+    ([q(22, "c")], [(22.0, "c")]),  # a later line can be spoken, so the early long one is dropped
+    ([], [(6.0, "long")]),          # it turns out to be the only line: kept
+])
+async def test_partials_never_show_a_late_line_before_it_is_known_to_be_the_only_one(monkeypatch, three_windows, later, want):
+    async def tts(quip, video_id=None):
+        length = 25.0 if quip["text"] == "long" else 3.0
+        return {**quip, "audio_url": f"http://x/{quip['text']}.mp3", "duration_sec": length}
+
+    monkeypatch.setattr(tts_module, "generate_audio_clip", tts)
+    set_replies(monkeypatch, [[q(8, "long")], [], later])
+    partials = []
+    result = await commentary_module.process_video_commentary("v.mp4", partial_cb=partials.append)
+    assert [(x.timestamp, x.text) for x in result.quips] == want
+    assert [d.text for d in result.dropped] == (["long"] if later else [])
+    final = [x.model_dump() for x in result.quips]
+    assert all(x.model_dump() in final for p in partials for x in p.quips)
+    assert [x.model_dump() for x in partials[-1].quips] == final

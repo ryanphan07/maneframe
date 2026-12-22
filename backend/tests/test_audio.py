@@ -389,3 +389,55 @@ def test_schedule_logs_a_shift_once_when_given_a_logged_set(caplog):
         commentary_module.schedule_quips(quips)
         commentary_module.schedule_quips(quips)
     assert caplog.text.count("Shifting quip") == 2  # no set: unchanged behavior
+
+
+# ---- a line that would run past the end of the video ----
+
+def scheduled(quips, duration=10.0, **kwargs):
+    dropped = []
+    out = commentary_module.schedule_quips(quips, duration, dropped=dropped, **kwargs)
+    return [q["timestamp"] for q in out], dropped
+
+
+def test_late_line_moves_earlier_to_finish_with_the_video():
+    assert scheduled([aq(8.5, 2.0)]) == ([8.0], [])
+    assert scheduled([aq(8.0, 2.0)]) == ([8.0], [])  # ends with the video: unchanged
+    assert scheduled([aq(8.0, 4.0)]) == ([6.0], [])  # exactly MAX_SHIFT_SEC
+    assert scheduled([aq(8.5, 2.0)], duration=None) == ([8.5], [])  # unknown length: unchanged
+    out, _ = scheduled([aq(8.0, 1.7712)])
+    assert out == [8.0]
+    out, _ = scheduled([aq(9.0, 1.7712)])
+    assert out == [8.22] and out[0] + 1.7712 <= 10.0  # rounded down, never past the end
+
+
+def test_late_line_that_needs_too_big_a_move_is_dropped_with_a_reason():
+    out, dropped = scheduled([aq(0.0), aq(7.0, 6.0)])
+    assert out == [0.0]
+    assert [(d["timestamp"], d["text"]) for d in dropped] == [(7.0, "x")]
+    assert "past the end of the video" in dropped[0]["reason"]
+
+
+def test_late_line_moves_earlier_only_with_a_gap_after_the_previous_audio():
+    assert scheduled([aq(0.0, 6.0), aq(7.0, 3.5)]) == ([0.0, 6.5], [])
+    out, dropped = scheduled([aq(0.0, 6.5), aq(7.0, 3.5)])  # 6.5 is under 0.3 s after the first ends
+    assert out == [0.0] and "talked over the line before it" in dropped[0]["reason"]
+
+
+def test_line_shifted_late_that_then_runs_past_the_end_is_dropped():
+    out, dropped = scheduled([aq(0.0, 7.0), aq(6.0, 3.0)])  # would start at 7.3 and end at 10.3
+    assert out == [0.0] and len(dropped) == 1
+
+
+def test_the_only_spoken_line_is_kept_even_when_it_cannot_fit():
+    quips = [na(1.0), aq(9.0, 4.0)]
+    assert scheduled(quips) == ([1.0, 7.0], [])
+    assert scheduled([aq(1.0, 12.0)]) == ([0.0], [])
+    out, dropped = scheduled(quips, complete=False)  # more quips may come: not decided yet
+    assert out == [1.0] and len(dropped) == 1
+    out, dropped = scheduled([aq(5.0, 9.0), aq(9.9, 8.0)])  # nothing fits: one line is still spoken
+    assert out == [3.0] and [d["timestamp"] for d in dropped] == [9.9]
+
+
+def test_a_line_moved_earlier_stays_in_time_order_with_silent_quips():
+    out = commentary_module.schedule_quips([na(8.2), aq(8.5, 2.0)], 10.0)
+    assert times(out) == [8.0, 8.2]

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -74,8 +75,16 @@ def schedule_quips(
     video_duration: Optional[float] = None,
     logged: Optional[set] = None,
     dropped: Optional[List[Dict[str, Any]]] = None,
+    complete: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Keep spoken quips from overlapping: shift late by up to MAX_SHIFT_SEC, else drop. Quips without audio never block.
+    """Keep spoken quips from overlapping: shift late by up to MAX_SHIFT_SEC, else drop. A spoken quip that would run
+    past `video_duration` moves earlier by up to MAX_SHIFT_SEC, as far as AUDIO_GAP_SEC after the previous audio allows,
+    else it is dropped. Quips without audio never block.
+
+    `complete` says no more quips are coming. Only then can a late quip turn out to be the only spoken one, which is kept
+    (moved earlier by MAX_SHIFT_SEC, not before 0) instead of leaving the video silent. Everything else depends on
+    earlier quips alone, so a partial timeline (complete=False) never shows what the final one drops or moves.
+
     Progressive runs reschedule the whole timeline every window; pass the same `logged` set each time so a given shift or
     drop is logged once. Each dropped quip is appended to `dropped` (if given) with a reason the user can read."""
     def _first_time(key: Any) -> bool:
@@ -87,31 +96,66 @@ def schedule_quips(
         return True
 
     result: List[Dict[str, Any]] = []
+    drops: List[Dict[str, Any]] = []
+    only_line: Optional[Dict[str, Any]] = None  # the first late quip dropped while nothing spoken was kept
+    only_drop: Optional[Dict[str, Any]] = None
     audio_end: Optional[float] = None
+
+    def _drop(start: float, quip: Dict[str, Any], reason: str) -> Dict[str, Any]:
+        entry = {"timestamp": start, "text": quip["text"], "reason": reason}
+        drops.append(entry)
+        return entry
+
     for quip in sorted(quips, key=lambda q: q["timestamp"]):
         quip = dict(quip)
         if quip.get("audio_url") and quip.get("duration_sec"):
-            start = quip["timestamp"]
+            start = original = quip["timestamp"]
+            length = quip["duration_sec"]
             if audio_end is not None and start < audio_end + AUDIO_GAP_SEC:
                 new_start = audio_end + AUDIO_GAP_SEC
                 shift = new_start - start
                 if shift > settings.MAX_SHIFT_SEC or (video_duration is not None and new_start >= video_duration):
-                    if _first_time(("drop", start)):
-                        logger.warning("Dropping quip at t=%.2f: would need a %.2fs shift (max %.2fs) or start after the video ends", start, shift, settings.MAX_SHIFT_SEC)
-                    if dropped is not None:
-                        reason = "It would have talked over the line before it"
-                        if shift <= settings.MAX_SHIFT_SEC:
-                            reason += ", and there was no time left in the video to say it afterwards."
-                        else:
-                            reason += ", and waiting for that line to finish would have made it too late."
-                        dropped.append({"timestamp": start, "text": quip["text"], "reason": reason})
+                    if _first_time(("drop", original)):
+                        logger.warning("Dropping quip at t=%.2f: would need a %.2fs shift (max %.2fs) or start after the video ends", original, shift, settings.MAX_SHIFT_SEC)
+                    reason = "It would have talked over the line before it"
+                    if shift <= settings.MAX_SHIFT_SEC:
+                        reason += ", and there was no time left in the video to say it afterwards."
+                    else:
+                        reason += ", and waiting for that line to finish would have made it too late."
+                    _drop(original, quip, reason)
                     continue
-                if _first_time(("shift", start, round(new_start, 2))):
-                    logger.info("Shifting quip from t=%.2f to t=%.2f to avoid audio overlap", start, new_start)
-                quip["timestamp"] = start = round(new_start, 2)
-            audio_end = start + quip["duration_sec"]
+                start = round(new_start, 2)
+            if video_duration is not None and start + length > video_duration + 1e-6:
+                fit = math.floor((video_duration - length) * 100 + 1e-6) / 100  # the latest start that still finishes
+                reason = None
+                if fit < 0 or original - fit > settings.MAX_SHIFT_SEC + 1e-6:
+                    reason = "It would have run past the end of the video, and could not start early enough to fit."
+                elif audio_end is not None and fit < audio_end + AUDIO_GAP_SEC - 1e-6:
+                    reason = "It would have run past the end of the video, and starting sooner would have talked over the line before it."
+                if reason:
+                    if _first_time(("late", original)):
+                        logger.warning("Quip at t=%.2f: %s", original, reason)
+                    entry = _drop(original, quip, reason)
+                    if audio_end is None and only_line is None:
+                        only_line, only_drop = quip, entry
+                    continue
+                start = fit
+            if start != original:
+                if _first_time(("shift", original, start)):
+                    logger.info("Shifting quip from t=%.2f to t=%.2f", original, start)
+                quip["timestamp"] = start
+            audio_end = start + length
         result.append(quip)
-    return result
+
+    if complete and audio_end is None and only_line is not None:  # nothing spoken was kept
+        only_line["timestamp"] = round(max(0.0, only_line["timestamp"] - settings.MAX_SHIFT_SEC), 2)
+        if _first_time(("only", only_drop["timestamp"])):
+            logger.info("Keeping the only spoken quip, at t=%.2f, though it runs past the end", only_line["timestamp"])
+        drops.remove(only_drop)
+        result.append(only_line)
+    if dropped is not None:
+        dropped.extend(drops)
+    return sorted(result, key=lambda q: q["timestamp"])
 
 
 async def analyze_window_with_retry(
@@ -232,8 +276,10 @@ async def process_video_commentary(
             windows_done = 0  # one task per handled window: count the leading run that has finished
             while windows_done < len(tts_tasks) and tts_tasks[windows_done].done():
                 windows_done += 1
+            scheduled = schedule_quips(
+                _with_audio(ready), duration, schedule_logged, complete=windows_done == total_windows)
             partial_cb(CommentaryPartial(
-                quips=[CommentaryQuip(**q) for q in schedule_quips(_with_audio(ready), duration, schedule_logged)],
+                quips=[CommentaryQuip(**q) for q in scheduled],
                 windows_done=windows_done,
                 total_windows=total_windows,
                 ready_until=round(windows[windows_done - 1][1], 2) if windows_done else 0.0,
