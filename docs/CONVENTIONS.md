@@ -30,9 +30,11 @@ Run from the repo root in PowerShell unless noted. Tests (776 backend: 776 passe
 - Frontend: `cd frontend; npm test; npm run lint; npm run build; npm run dev` (dev server on http://localhost:5173).
 
 ## Workflow
-- Sessions: one Claude Code session per Session Brief or Quick Task from the owner's planning chat. Each works on its own branch (s<NN>-<slug> or qt-<slug>) created from an up-to-date main and ends with a pushed branch and one PR. Claude Code never commits to main, pushes main, force-pushes or merges.
+- Roles (D38): a Gemini planner writes the briefs (docs/planner.md), Claude Code builds, and another session reviews each PR (docs/reviewer.md). AGENTS.md points each role to its file.
+- Sessions: one Claude Code session per Session Brief or Quick Task from the planner, saved under `.briefs/`. Each works on its own branch (s<NN>-<slug> or qt-<slug>) created from an up-to-date main and ends with a pushed branch and one PR. Claude Code never commits to main, pushes main, force-pushes or merges.
 - CI: .github/workflows/ci.yml runs on every PR and on pushes to main: backend pytest on windows-latest; frontend npm ci, test, lint and build on ubuntu-latest. CI has no llama-server, network TTS or local voice models; tests that need them are faked, or skipped under CI with a reason.
-- Review and merge: the owner runs maneframe-review <PR> (PR, handoff, commits, diff, CI result, local re-run in one file), pastes it into the planning chat, then maneframe-merge <PR> (merge commit, branch deleted). The helpers live in the owner's PowerShell profile, not in this repo.
+- Review and merge: the owner runs `wf review mf <PR>`, then `wf merge mf <PR>` (merge commit, branch deleted), from WSL. `maneframe-review <PR>` in PowerShell re-runs the tests on Windows first when a PR touches ffmpeg, Windows paths, packaging or start.ps1. The helpers live on the owner's machine, not in this repo.
+- Protected files: `.github/pr-guard.json` lists them. A hook blocks editing them unless the brief's `Protected files allowed:` line names them, and the pr-guard workflow checks each PR: deny rules stay and the number of tests never falls.
 - Guard rails: .claude/settings.json denies Claude Code reads of uploads/, .history/, node_modules/, venv/ and models/, and denies pushes to main, force pushes and gh pr merge. A session never removes or loosens these rules.
 - Handoff: docs/HANDOFF.md is overwritten each session and copied to docs/handoffs/s<NN>.md; manual checks live in docs/MANUAL_CHECKS.md. All three are local and gitignored.
 
