@@ -101,6 +101,25 @@ class PrGuard(unittest.TestCase):
         self.assertEqual(self.hook(plan, "docs/plan.md"), 0)
         self.assertEqual(self.hook(str(self.repo / "app.py")), 0)
 
+    def test_hook_reads_utf8_when_the_system_encoding_is_not(self) -> None:
+        call = {"tool_input": {"file_path": "docs/plan.md", "new_string": "a \u201d quote"}}
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.repo), "PYTHONUTF8": "0"}
+        env.update({"PYTHONIOENCODING": "cp1252", "WF_ALLOW_PROTECTED": ""})  # Windows defaults
+        done = subprocess.run(
+            [sys.executable, str(GUARD), "hook"],
+            input=json.dumps(call, ensure_ascii=False).encode("utf-8"),
+            env=env,
+            capture_output=True,
+        )
+        self.assertEqual(done.returncode, 2, done.stderr)
+
+    def test_hook_checks_notebooks(self) -> None:
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.repo), "WF_ALLOW_PROTECTED": ""}
+        call = json.dumps({"tool_input": {"notebook_path": "docs/plan.md"}})
+        command = [sys.executable, str(GUARD), "hook"]
+        done = subprocess.run(command, input=call, env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

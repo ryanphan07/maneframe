@@ -30,7 +30,8 @@
               "${CLAUDE_PROJECT_DIR}/.github/scripts/pr_guard.py",
               "hook"
             ],
-            "timeout": 20
+            "timeout": 20,
+            "onFailure": "block"
           }
         ]
       }

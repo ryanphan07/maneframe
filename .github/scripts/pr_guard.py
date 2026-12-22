@@ -149,7 +149,9 @@ def run_check(args):
 def run_hook():
     """Exit 2 tells Claude Code to refuse the edit and shows it the reason."""
     root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or ".").resolve()
-    target = (json.load(sys.stdin).get("tool_input") or {}).get("file_path") or ""
+    # Read bytes: on Windows, text stdin uses the system code page and fails on characters like ”.
+    tool_input = json.loads(sys.stdin.buffer.read().decode("utf-8")).get("tool_input") or {}
+    target = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
     try:
         path = (root / target).resolve().relative_to(root).as_posix()
     except ValueError:
