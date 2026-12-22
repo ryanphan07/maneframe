@@ -182,3 +182,51 @@ async def test_stale_job_cancels_its_pipeline_task(store, monkeypatch):
     assert store.has_active() is False
     await asyncio.gather(task, return_exceptions=True)
     assert task.cancelled()
+
+
+def _completed(store, job_id, age):
+    job = store.create(f"{job_id}.mp4", job_id=job_id)
+    store.complete(job_id, CommentaryResponse.model_construct(quips=[], audio_available=True))
+    job.updated_at = time.time() - age
+    return job
+
+
+def test_the_newest_completed_job_never_expires(store):
+    _completed(store, "older", 3 * settings.JOB_TTL_SECONDS)
+    _completed(store, "newest", 2 * settings.JOB_TTL_SECONDS)
+    failed = store.create("failed.mp4", job_id="failed")  # newer than both, but not a result anyone can use
+    store.fail("failed", "x")
+    failed.updated_at = time.time() - settings.JOB_TTL_SECONDS - 1
+    assert sorted(store.purge_expired()) == ["failed", "older"]
+    assert store.purge_expired() == []
+    assert store.get("newest").status == "completed"
+    _completed(store, "next", 0)  # once a later job completes, the old one expires as usual
+    assert store.purge_expired() == ["newest"]
+
+
+def test_create_drops_no_job_so_none_loses_its_files_cleanup(store):
+    _completed(store, "older", 3 * settings.JOB_TTL_SECONDS)
+    _completed(store, "newer", 2 * settings.JOB_TTL_SECONDS)
+    store.create("v.mp4", job_id="upload")
+    assert store.get("older")  # still there for purge_expired_jobs, which deletes the files too
+
+
+def test_purging_deletes_files_of_what_it_purges_and_keeps_the_newest_result(store, monkeypatch, tmp_path):
+    from app.services import pipeline as pipeline_module
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(pipeline_module, "job_store", store)
+    files = {}
+    for job_id, age in (("older", 3 * settings.JOB_TTL_SECONDS), ("newest", 2 * settings.JOB_TTL_SECONDS)):
+        video = tmp_path / "videos" / f"{job_id}.mp4"
+        video.parent.mkdir(exist_ok=True)
+        video.write_bytes(b"x")
+        files[job_id] = [video]
+        for sub in ("audio", "exports"):
+            folder = tmp_path / sub / job_id
+            folder.mkdir(parents=True)
+            files[job_id].append(folder)
+        _completed(store, job_id, age).video_path = str(video)
+    assert pipeline_module.purge_expired_jobs() == 1
+    assert not any(path.exists() for path in files["older"])
+    assert all(path.exists() for path in files["newest"])

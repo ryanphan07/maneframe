@@ -354,14 +354,17 @@ def test_friendly_error_categories():
     assert friendly_error(RuntimeError("secret")) == GENERIC_FAILURE
 
 
-def test_kept_video_is_deleted_when_the_job_expires(client, upload_dir, fake_ai, video_bytes):
+def test_kept_video_is_deleted_when_the_job_expires(client, upload_dir, fake_ai, video_bytes, monkeypatch):
+    monkeypatch.setattr(job_store, "_jobs", {})  # completed jobs of other tests would count as newer results
     job_id = upload(client, video_bytes).json()["job_id"]
     video = upload_dir / "videos" / f"{job_id}_clip.avi"
     (upload_dir / "exports" / job_id).mkdir(parents=True)
     assert video.exists()
 
     job_store.get(job_id).updated_at = 0
-    assert upload(client, video_bytes).status_code == 200  # the next upload purges the expired job and its files
+    assert upload(client, video_bytes).status_code == 200
+    assert video.exists()  # it was still the newest completed job, which never expires
+    assert upload(client, video_bytes).status_code == 200  # a newer result exists: this upload purges the old one
     assert not video.exists()
     assert not (upload_dir / "exports" / job_id).exists()
 

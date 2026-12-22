@@ -103,7 +103,7 @@ async def upload_video(background_tasks: BackgroundTasks, file: UploadFile = Fil
     styles = llm_service.list_styles()
     if style not in styles:
         raise HTTPException(status_code=400, detail=f"Unknown style. Choose one of: {', '.join(styles)}.")
-    purge_expired_jobs()  # kept videos pile up otherwise: job_store.create would drop expired jobs without deleting files
+    purge_expired_jobs()  # kept videos pile up otherwise
     if job_store.has_active():
         raise HTTPException(status_code=409, detail=BUSY_DETAIL)
     if not file.filename:
