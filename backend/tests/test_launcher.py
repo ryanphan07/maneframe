@@ -808,3 +808,95 @@ def test_running_json_exists_only_while_the_app_answers(tmp_path, monkeypatch):
     lock = launcher.take_instance_lock(str(tmp_path))  # released on the way out
     assert lock
     launcher.release_instance_lock(lock)
+
+
+# ---- retries count only failures without progress; the last choice is remembered ----
+
+def _breaking_server(monkeypatch, payload, deliveries, status=None):
+    """Each connection delivers the next number of bytes in `deliveries` and then breaks; the last entry repeats."""
+    seen = []
+
+    class Broken(FakeResp):
+        def __init__(self, start, code, limit):
+            super().__init__(payload, start, code, FakeClock(), 0.0, limit)
+            self.left = limit
+
+        def read(self, n):
+            if not self.left:
+                if self.pos >= len(self.data):
+                    return b""  # the last connection delivered everything
+                raise ConnectionResetError("reset")
+            block = self.data[self.pos:self.pos + self.left]
+            self.pos += len(block)
+            self.left = 0
+            return block
+
+    def fake_urlopen(req, timeout=None):
+        rng = req.headers.get("Range")
+        seen.append(rng)
+        limit = deliveries[min(len(seen) - 1, len(deliveries) - 1)]
+        start = int(rng.split("=")[1].rstrip("-")) if rng and status != 200 else 0
+        return Broken(start, 206 if rng and status != 200 else 200, limit)
+
+    monkeypatch.setattr(launcher.urllib.request, "urlopen", fake_urlopen)
+    return seen
+
+
+def test_a_flaky_connection_that_keeps_making_progress_finishes(tmp_path, monkeypatch):
+    seen = _breaking_server(monkeypatch, PAYLOAD, [len(PAYLOAD) // 10 + 1])
+    sleeps = []
+    dest = str(tmp_path / "f.bin")
+    launcher.download_file("http://x/f.bin", dest, len(PAYLOAD), SHA, sleep=sleeps.append, out=quiet)
+    assert Path(dest).read_bytes() == PAYLOAD
+    assert len(seen) == 10 and sleeps == [2.0] * 9  # far more than 3 breaks, the wait starting over each time
+
+
+def test_three_failures_in_a_row_without_progress_still_stop(tmp_path, monkeypatch):
+    seen = _breaking_server(monkeypatch, PAYLOAD, [1000, 0, 0, 1000, 0])
+    sleeps = []
+    with pytest.raises(launcher.Stop, match="3 retries"):
+        launcher.download_file("http://x/f.bin", str(tmp_path / "f.bin"), len(PAYLOAD), SHA, sleep=sleeps.append, out=quiet)
+    # 1000 bytes, two empty tries, 1000 more (the count starts over), then three in a row with nothing
+    assert len(seen) == 7 and sleeps == [2.0, 4.0, 8.0, 2.0, 4.0, 8.0]
+
+
+def test_a_server_that_restarts_from_zero_cannot_retry_forever(tmp_path, monkeypatch):
+    seen = _breaking_server(monkeypatch, PAYLOAD, [4000, 2000] * 20, status=200)
+    with pytest.raises(launcher.Stop, match="3 retries"):
+        launcher.download_file("http://x/f.bin", str(tmp_path / "f.bin"), len(PAYLOAD), SHA, sleep=lambda s: None, out=quiet)
+    assert len(seen) == 4  # a shorter or equal second attempt is not progress
+
+
+def test_a_stopped_download_offers_the_same_model_again(tmp_path, monkeypatch):
+    data = str(tmp_path / "data")
+    monkeypatch.setattr(launcher, "load_manifest", lambda: _manifest_models())
+    monkeypatch.setattr(launcher, "free_disk_bytes", lambda p: 500 * GB)
+    monkeypatch.setattr(launcher, "total_ram_bytes", lambda: 32 * GB)  # recommends the 35B
+    monkeypatch.setattr(launcher, "gpu_info", lambda: [])
+    wanted = []
+
+    def stopped(url, dest, size, sha, label=None, out=None):
+        wanted.append(os.path.basename(dest))
+        raise launcher.Stop("offline")
+
+    monkeypatch.setattr(launcher, "download_file", stopped)
+    with pytest.raises(launcher.Stop):
+        launcher.select_model(data, input_fn=lambda _: "9", out=quiet)
+    small = next(m for m in _manifest_models() if m["key"] == "9")
+    assert launcher.read_config(data)["model"] == small["id"]
+
+    prompts, lines = [], []
+    with pytest.raises(launcher.Stop):
+        launcher.select_model(data, input_fn=lambda p: prompts.append(p) or "", out=lines.append)
+    assert prompts == ["Press Enter for 9 (your last choice), or type 35 or 9: "]
+    assert any("Your last choice, not fully downloaded yet: 9" in line for line in lines)
+    assert wanted == [small["model"]["file"]] * 2
+
+    prompts.clear()  # Change model.bat forgets the choice, so the recommendation is the default again
+    with pytest.raises(launcher.Stop):
+        launcher.select_model(data, change=True, input_fn=lambda p: prompts.append(p) or "", out=quiet)
+    assert prompts == ["Press Enter for 35, or type 35 or 9: "]
+
+
+def _manifest_models():
+    return json.loads((ROOT / "packaging" / "models.json").read_text(encoding="utf-8"))["models"]

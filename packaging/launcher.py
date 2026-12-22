@@ -34,7 +34,7 @@ MB = 1024 ** 2
 GB = 1024 ** 3
 RECOMMEND_35B_RAM = 15 * GB   # total RAM at which the 35B is recommended (GPU memory is not used, D13)
 DISK_MARGIN = 2 * GB          # free space required beyond the download itself
-DOWNLOAD_RETRIES = 3
+DOWNLOAD_RETRIES = 3          # failures in a row without any new bytes before a download stops
 SLOW_MIN_RATE = 5 * MB        # a connection averaging less than this over SLOW_WINDOW is dropped and resumed (D16)
 SLOW_WINDOW = 30              # seconds
 SLOW_RECONNECTS = 5           # per file; these do not count against DOWNLOAD_RETRIES
@@ -364,10 +364,12 @@ def disk_problem(entry, models_dir, free, extra=0):
             "Free up space or choose the other model.")
 
 
-def choose_model(models, ram, gpus, models_dir, input_fn=input, out=print, extra=0):
+def choose_model(models, ram, gpus, models_dir, input_fn=input, out=print, extra=0, last=None):
+    """`last` is the entry of a choice whose download did not finish; it is then the Enter default."""
     free = free_disk_bytes(models_dir)
     rec = recommend(ram)
     keys = {m["key"]: m for m in models}
+    default = last["key"] if last else rec
     out("\nManeframe needs a language model. This PC:")
     out(f"  RAM:   {ram / GB:.1f} GB" if ram else "  RAM:   unknown")
     for name, size in gpus or [(None, None)]:
@@ -378,12 +380,15 @@ def choose_model(models, ram, gpus, models_dir, input_fn=input, out=print, extra
         out(f"  [{m['key']}] {m['name']}: download {download_size(m) / GB:.1f} GB: "
             f"model {m['model']['size'] / GB:.1f} GB + vision {m['mmproj']['size'] / GB:.1f} GB")
     out(f"\nRecommended for this PC: {rec} ({keys[rec]['name']}).")
+    if last:
+        out(f"Your last choice, not fully downloaded yet: {default} ({last['name']}).")
+    label = f"{default} (your last choice)" if last else default
     while True:
         try:
-            answer = input_fn(f"Press Enter for {rec}, or type {' or '.join(keys)}: ").strip()
+            answer = input_fn(f"Press Enter for {label}, or type {' or '.join(keys)}: ").strip()
         except EOFError:
             raise Stop("No model was chosen (no keyboard input). Start Maneframe from a console window.")
-        key = answer or rec
+        key = answer or default
         if key not in keys:
             out(f"Please type {' or '.join(keys)}, or just press Enter.")
             continue
@@ -542,15 +547,28 @@ def download_file(url, dest, size, sha256, label=None, retries=DOWNLOAD_RETRIES,
                   out=print, timeout=30, clock=time.time):
     """Downloads url to dest through dest + '.partial' (resumable), checks size and sha256, then renames.
 
-    Network errors are retried `retries` times with growing waits, each retry resuming from the bytes already on disk.
+    Network errors are retried with growing waits, each retry resuming from the bytes already on disk. The count of
+    `retries` starts over whenever the partial file grew, so only failures in a row without progress stop the download.
     A connection that stays under SLOW_MIN_RATE is replaced by a new Range request, SLOW_RECONNECTS times per file (D16).
     A checksum mismatch deletes the file and stops. Ctrl+C leaves the .partial file for the next start.
     """
     label = label or os.path.basename(dest)
     partial = dest + ".partial"
     attempt = 0
+    best = os.path.getsize(partial) if os.path.isfile(partial) else 0  # the most bytes on disk at any failure so far
     reconnects = 0
     reconnected = False
+
+    def progressed():
+        """True when the partial file holds more than at any earlier failure; a server that restarts the file from 0
+        and breaks at the same place again does not count."""
+        nonlocal best
+        now = os.path.getsize(partial) if os.path.isfile(partial) else 0
+        if now <= best:
+            return False
+        best = now
+        return True
+
     while True:
         if os.path.isfile(partial) and os.path.getsize(partial) > size:
             os.remove(partial)
@@ -568,6 +586,8 @@ def download_file(url, dest, size, sha256, label=None, retries=DOWNLOAD_RETRIES,
                 continue
         except (OSError, http.client.HTTPException) as e:
             out("")
+            if progressed():
+                attempt = 0
             if attempt >= retries:
                 raise Stop(f"Download of {label} failed after {retries} retries: {e}\n"
                            "Check the internet connection and start Maneframe again; the download resumes where it stopped.")
@@ -578,6 +598,8 @@ def download_file(url, dest, size, sha256, label=None, retries=DOWNLOAD_RETRIES,
             continue
         if os.path.getsize(partial) == size:
             break
+        if progressed():
+            attempt = 0
         if attempt >= retries:  # the server closed the connection early every time
             raise Stop(f"Download of {label} ended early ({os.path.getsize(partial)} of {size} bytes). Start Maneframe again to resume.")
         attempt += 1
@@ -639,7 +661,11 @@ def select_model(data, change=False, input_fn=input, out=print, extra=0):
     entry = next((m for m in models if m["id"] == cfg.get("model")), None)
     if entry is None or not model_ready(entry, data):
         os.makedirs(os.path.join(data, "models"), exist_ok=True)
-        entry = choose_model(models, total_ram_bytes(), gpu_info(), os.path.join(data, "models"), input_fn, out, extra)
+        entry = choose_model(models, total_ram_bytes(), gpu_info(), os.path.join(data, "models"), input_fn, out, extra,
+                             last=entry)
+        cfg = read_config(data)
+        cfg["model"] = entry["id"]  # before the download, so a stopped one is offered again
+        write_config(data, cfg)
     return ensure_model(entry, data, out)
 
 
