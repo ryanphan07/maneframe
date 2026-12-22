@@ -666,3 +666,145 @@ launcher.main()
         subprocess.run([sys.executable, "-c", code, str(ROOT / "packaging" / "launcher.py")],
                        stdout=out, env=env, check=True, timeout=60)
     assert (tmp_path / "out.txt").read_text().splitlines() == ["first line"]
+
+
+# ---- one running copy per data folder ----
+
+def _no_processes(monkeypatch):
+    """Makes main() reach the lock in a test tree, and fails on anything a second copy must not do."""
+    def forbidden(*a, **k):
+        raise AssertionError("a second copy must not get this far")
+
+    monkeypatch.setattr(launcher.os.path, "isfile", lambda p: True)
+    monkeypatch.setattr(launcher.sys, "argv", ["launcher.py"])
+    for name in ("select_model", "ensure_ffmpeg", "load_ffmpeg_pin", "clear_choice", "download_file"):
+        monkeypatch.setattr(launcher, name, forbidden)
+    monkeypatch.setattr(launcher.subprocess, "Popen", forbidden)
+
+
+def _held(tmp_path, monkeypatch):
+    """A data folder another launcher holds, with an upload of its running job."""
+    data = str(tmp_path / "data")
+    monkeypatch.setattr(launcher, "data_dir", lambda: data)
+    video = Path(data, "uploads", "videos", "a" * 32 + "_clip.mp4")
+    video.parent.mkdir(parents=True)
+    video.write_bytes(b"x")
+    lock = launcher.take_instance_lock(data)
+    assert lock
+    return data, video, lock
+
+
+@pytest.mark.parametrize("change_model", [False, True])
+def test_second_start_opens_the_running_copy_and_touches_nothing(tmp_path, monkeypatch, capsys, change_model):
+    data, video, lock = _held(tmp_path, monkeypatch)
+    try:
+        launcher.write_running(data, "http://localhost:8123")
+        _no_processes(monkeypatch)
+        if change_model:
+            monkeypatch.setattr(launcher.sys, "argv", ["launcher.py", "--change-model"])
+            monkeypatch.setattr("builtins.input", lambda _: "")
+        probed, opened = [], []
+        monkeypatch.setattr(launcher, "http_get", lambda url, timeout=3: probed.append(url) or (200, "{}"))
+        monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
+        assert launcher.main() == 0
+        assert probed == ["http://127.0.0.1:8123/api/styles"] and opened == ["http://localhost:8123"]
+        assert video.exists() and launcher.read_running_url(data) == "http://localhost:8123"  # both left alone
+        assert ("close the Maneframe window first" in capsys.readouterr().out) is change_model
+        assert launcher.take_instance_lock(data) is None  # the first copy still holds it
+    finally:
+        launcher.release_instance_lock(lock)
+
+
+@pytest.mark.parametrize("change_model", [False, True])
+@pytest.mark.parametrize("url", [None, "http://localhost:8123"])
+def test_second_start_stops_while_the_first_is_not_answering(tmp_path, monkeypatch, change_model, url):
+    data, video, lock = _held(tmp_path, monkeypatch)
+    try:
+        if url:
+            launcher.write_running(data, url)
+        _no_processes(monkeypatch)
+        if change_model:
+            monkeypatch.setattr(launcher.sys, "argv", ["launcher.py", "--change-model"])
+        monkeypatch.setattr(launcher, "http_get", lambda url, timeout=3: (None, ""))
+        with pytest.raises(launcher.Stop, match="already starting or downloading in another window"):
+            launcher.main()
+        assert video.exists()
+    finally:
+        launcher.release_instance_lock(lock)
+
+
+def test_the_lock_is_one_per_data_folder_and_ignores_case(tmp_path):
+    lock = launcher.take_instance_lock(str(tmp_path / "Data"))
+    other = launcher.take_instance_lock(str(tmp_path / "other"))
+    try:
+        assert lock and other
+        assert launcher.take_instance_lock(str(tmp_path / "DATA")) is None
+    finally:
+        launcher.release_instance_lock(lock)
+        launcher.release_instance_lock(other)
+
+
+def test_the_lock_is_seen_across_processes_and_freed_when_the_holder_is_killed(tmp_path):
+    code = """
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("launcher", sys.argv[1])
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+lock = launcher.take_instance_lock(sys.argv[2])
+print("held" if lock else "busy", flush=True)
+time.sleep(60)
+"""
+    data = str(tmp_path / "data")
+    # not sys.executable: a venv's python.exe starts a second process, which killing the first can leave running
+    holder = subprocess.Popen([sys._base_executable, "-c", code, str(ROOT / "packaging" / "launcher.py"), data],
+                              stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        assert launcher.take_instance_lock(data) is None
+    finally:
+        holder.kill()  # as when the window is closed: no cleanup code runs
+        holder.wait(timeout=30)
+        holder.stdout.close()
+    lock = launcher.take_instance_lock(data)
+    assert lock
+    launcher.release_instance_lock(lock)
+
+
+def test_running_json_exists_only_while_the_app_answers(tmp_path, monkeypatch):
+    seen = {}
+
+    class Proc:
+        pid = 1
+        returncode = None
+
+        def __init__(self, cmd, **kw):
+            seen.setdefault("stale_at_start", os.path.exists(launcher.running_path(str(tmp_path))))
+
+        def poll(self):
+            return None
+
+    def interrupt(_):
+        seen["url"] = launcher.read_running_url(str(tmp_path))
+        raise KeyboardInterrupt
+
+    launcher.write_running(str(tmp_path), "http://localhost:1")  # left by a closed window
+    monkeypatch.setattr(launcher.os.path, "isfile", lambda p: True)
+    monkeypatch.setattr(launcher, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(launcher, "load_ffmpeg_pin", lambda: {"size": 1})
+    monkeypatch.setattr(launcher, "ffmpeg_bytes_needed", lambda d, p: 0)
+    monkeypatch.setattr(launcher, "select_model", lambda *a, **k: ("m.gguf", "p.gguf"))
+    monkeypatch.setattr(launcher, "ensure_ffmpeg", lambda d, p: "ffmpeg.exe")
+    monkeypatch.setattr(launcher, "free_port", lambda preferred, avoid=(): preferred)
+    monkeypatch.setattr(launcher, "http_get", lambda url, timeout=3: (200, '{"status":"ok"}'))
+    monkeypatch.setattr(launcher, "stop", lambda p: None)
+    monkeypatch.setattr(launcher.KillOnClose, "add", lambda self, p: None)
+    monkeypatch.setattr(launcher.subprocess, "Popen", Proc)
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda u: None)
+    monkeypatch.setattr(launcher.urllib.request, "urlopen", lambda *a, **k: FakeResp(b"", 0, 200, FakeClock(), 0, 1))
+    monkeypatch.setattr(launcher.time, "sleep", interrupt)
+    assert launcher.main() == 0
+    assert seen == {"stale_at_start": False, "url": f"http://localhost:{launcher.PREFERRED_BACKEND_PORT}"}
+    assert not os.path.exists(launcher.running_path(str(tmp_path)))
+    lock = launcher.take_instance_lock(str(tmp_path))  # released on the way out
+    assert lock
+    launcher.release_instance_lock(lock)
