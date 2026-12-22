@@ -8,7 +8,7 @@ const SERVER_VIDEO_READY = ['analyzing', 'synthesizing', 'completed'];
 
 const formatTime = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 
-const VideoPlayer = ({ videoUrl, jobId, apiBase, commentaryQuips, readyUntil = null, processingStatus, audioAvailable = true, skipped = { ranges: [], total: 0 }, videoRef: externalRef = null }) => {
+const VideoPlayer = ({ videoUrl, jobId, apiBase, commentaryQuips, readyUntil = null, processingStatus, audioAvailable = true, dropped = [], skipped = { ranges: [], total: 0 }, videoRef: externalRef = null }) => {
   const videoRef = useRef(null);
   // App passes a ref to read the player position for the export range
   useImperativeHandle(externalRef, () => ({ get currentTime() { return videoRef.current?.currentTime; } }), []);
@@ -159,6 +159,12 @@ const VideoPlayer = ({ videoUrl, jobId, apiBase, commentaryQuips, readyUntil = n
     if (event.currentTarget.videoWidth === 0) handlePlaybackProblem(); // audio only: no decodable frames
   };
 
+  // Dropped quips are listed among the others by time, but stay out of commentaryQuips so playback ignores them.
+  const rows = [
+    ...commentaryQuips.map((quip, index) => ({ quip, index })),
+    ...dropped.map((quip) => ({ quip, index: null })),
+  ].sort((a, b) => a.quip.timestamp - b.quip.timestamp);
+
   return (
     <div>
       <video
@@ -205,7 +211,15 @@ const VideoPlayer = ({ videoUrl, jobId, apiBase, commentaryQuips, readyUntil = n
         <div className="commentary-display" style={{ marginTop: '1rem' }}>
           <h3>Commentary</h3>
           {isCompleted && commentaryQuips.length === 0 && <p>No commentary was generated.</p>}
-          {commentaryQuips.map((quip, index) => (
+          {rows.map(({ quip, index }) => (index === null ? (
+            <div
+              key={`dropped-${quip.timestamp}-${quip.text}`}
+              style={{ marginBottom: '0.5rem', padding: '0.5rem', borderRadius: '6px', background: '#f5f5f5', color: '#666' }}
+            >
+              <strong>{quip.timestamp}s:</strong> <s>{quip.text}</s>
+              <em> Skipped: {quip.reason}</em>
+            </div>
+          ) : (
             <div
               key={index}
               className={index === activeIndex ? 'highlight' : ''}
@@ -221,7 +235,7 @@ const VideoPlayer = ({ videoUrl, jobId, apiBase, commentaryQuips, readyUntil = n
               <strong>{quip.timestamp}s:</strong> {quip.text}
               {!quip.audio_url && <em> (no audio)</em>}
             </div>
-          ))}
+          )))}
         </div>
       )}
 
