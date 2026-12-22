@@ -41,7 +41,7 @@ The "Labeling tool" follow-up (use the labels as eval ground truth in `scripts/e
 - Every label row is a moment, whatever its term or quality / filter by quality or term / least to undo.
 - A missing `.stats.json` is a warning / refuse / the CSV alone can still be scored. An arm run marked incomplete is refused.
 
-**Results**: backend 808 passed; frontend 36 passed; lint and build pass. CI: see the PR checks.
+**Results**: backend 808 passed; frontend 36 passed; lint and build pass. CI on PR #36: backend, frontend and guard passed.
 
 **Resume log**: no entry (an eval script, checked on made-up data only).
 
