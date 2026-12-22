@@ -1,0 +1,30 @@
+name: pr-guard
+
+# Checks the rules in .github/pr-guard.json: append-only files, deny rules, falling test counts.
+# The script and the rules come from main, so a PR cannot loosen the check that judges it.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Check the PR against the repo's rules
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          guard=.github/scripts/pr_guard.py
+          if git cat-file -e "$BASE:$guard" 2>/dev/null; then
+            git show "$BASE:$guard" > "$RUNNER_TEMP/pr_guard.py"
+            guard="$RUNNER_TEMP/pr_guard.py"
+          fi
+          python3 "$guard" check --base "$BASE" --head HEAD
+      - name: Test the guard itself
+        run: python3 .github/scripts/test_pr_guard.py

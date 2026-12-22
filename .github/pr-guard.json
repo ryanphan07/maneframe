@@ -1,0 +1,22 @@
+{
+  "settings": ".claude/settings.json",
+  "tests": {
+    "*.py": "^[[:space:]]*(async )?def test_",
+    "*.js": "^[[:space:]]*(it|test)\\(",
+    "*.jsx": "^[[:space:]]*(it|test)\\("
+  },
+  "protected": [
+    ".claude/settings.json",
+    ".github/pr-guard.json",
+    ".github/scripts/pr_guard.py",
+    ".github/scripts/test_pr_guard.py",
+    ".github/workflows/pr-guard.yml"
+  ],
+  "risky": [
+    ".github/workflows/**",
+    "backend/app/services/llm.py",
+    "backend/app/services/tts.py",
+    "backend/scripts/cloud/**",
+    "packaging/**"
+  ]
+}

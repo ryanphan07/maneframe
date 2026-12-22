@@ -270,3 +270,11 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Alternative considered: waiting for the labels and the gate (D35's order); 2 fps (about 20 to 28 s more per window, motion.md b); sending the app's six stills as a video.
 - Why: the laptop is idle while the owner sleeps and the labels stay blind; 1 fps holds more motion than six stills at about today's token cost (motion.md b).
 - Tradeoff: the work is unused if the gate stops the burst; it is the newest and least tested path in llama.cpp and unverified with this model; memory is measured with other sessions running, so it is not the clean measurement s70 skipped.
+
+## 2026-12-21
+
+### D38. Planning moves to Gemini, and another session reviews each PR
+- Decision: planning runs in `agy` or a Gemini chat (docs/planner.md), Claude Code builds, and a separate `agy` session reviews an exported copy of each PR (docs/reviewer.md). AGENTS.md points each role to its file. Briefs carry `Model:`, `Effort:` and `Protected files allowed:` lines. `.github/pr-guard.json` lists protected files; a hook blocks edits the brief did not allow and a CI job checks that deny rules stay and the number of tests never falls.
+- Alternative considered: keep planning and review in claude.ai; label-gated merges in CI.
+- Why: planning, reviewing and building on one Claude plan ran into its weekly limit, and a different model has different blind spots than the one that wrote the code.
+- Tradeoff: planning and review of this repo use the same model, in separate sessions, so they can share a blind spot. The hook covers the edit tools only; a shell edit is caught later, in CI and at the merge. No footage goes to either role.
