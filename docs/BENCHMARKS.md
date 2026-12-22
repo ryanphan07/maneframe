@@ -477,26 +477,8 @@ Run measurements only, no move results (D36, D37: answers stay hidden until the 
 - Free memory (available physical memory, sampled every 2 s) was 3.34 GB before the first server start and 6.44 GB before the second; minimum over the session 0.00 GB (rounded to 2 decimals), while the first server was loading. The working set is far below the model's size on disk, so it is not the model's full footprint. This is not the clean memory measurement s70 skipped.
 - Sources: `logs/motion/runs/s76_*/run.json`, `logs/motion/s76/` (driver, server and memory logs, video_flags.txt), all git-ignored.
 
-## 2026-12-22 (session 77: motion dev runs scored against owner labels, Burst 5)
-Scored with `motion_probe.py score` on the 20 dev windows against `logs/motion/labels.csv` (owner, 2026-12-21, MC-19). No model, llama-server or GPU used; the runs are those of sessions 75 and 76. The test windows were not scored or probed. Every run: 3 off-stage lion-windows left out, 0 without an answer.
-
-| run | hit rate (moving lion-windows) | false moves (still or asleep, or empty) | minus s75_base_r1, points (Newcombe 95%) | false moves minus baseline | dev +20 check |
-|---|---|---|---|---|---|
-| s75_base_r1 (decides) | 10 of 51 = 19.6% (Wilson 95% 11.0% to 32.5%) | 2 of 6 = 33.3% (Wilson 95% 9.7% to 70.0%) | baseline | baseline | baseline |
-| s75_facts_r1 | 14 of 51 = 27.5% (Wilson 95% 17.1% to 40.9%) | 3 of 6 = 50.0% (Wilson 95% 18.8% to 81.2%) | +7.8 (-8.6 to +23.8) | +1 | no |
-| s75_facts_rule | 10 of 51 = 19.6% (Wilson 95% 11.0% to 32.5%) | 1 of 6 = 16.7% (Wilson 95% 3.0% to 56.4%) | +0.0 (-15.5 to +15.5) | -1 | no |
-| s76_video_r1 | 11 of 51 = 21.6% (Wilson 95% 12.5% to 34.6%) | 2 of 6 = 33.3% (Wilson 95% 9.7% to 70.0%) | +2.0 (-13.8 to +17.6) | +0 | no |
-| s75_base_r2 | 9 of 51 = 17.6% (Wilson 95% 9.6% to 30.3%) | 3 of 6 = 50.0% (Wilson 95% 18.8% to 81.2%) | -2.0 (-17.1 to +13.3) | +1 | no |
-| s75_facts_r2 | 14 of 51 = 27.5% (Wilson 95% 17.1% to 40.9%) | 3 of 6 = 50.0% (Wilson 95% 18.8% to 81.2%) | +7.8 (-8.6 to +23.8) | +1 | no |
-| s76_video_r2 | 9 of 51 = 17.6% (Wilson 95% 9.6% to 30.3%) | 2 of 6 = 33.3% (Wilson 95% 9.7% to 70.0%) | -2.0 (-17.1 to +13.3) | +0 | no |
-
-- Dev gate (D35, baseline run 1 above 65% stops the burst): 19.6%, go on.
-- Dev +20 check: no run reaches it, so no arm goes to the test run (D39).
-- Named moves on the dev set (owner labels, lion-window counts): super snaps 6, 3 blinks 3, heartbeats 3, 7-star 6, head set 6, sleeping lion 3, waking lion 6, other (see note) 12.
-- Sources: `logs/motion/runs/<run>/score_vs_s75_base_r1.md` (the baseline's own row: `runs/s75_base_r1/score.md`), git-ignored.
-
 ## 2026-12-22 (session 77: motion dev runs scored, Burst 5)
-First scores against the owner's move labels (MC-19, 2026-12-21), dev set only (20 windows, 60 lion-windows), with `motion_probe.py score`. No new probe run, no model, no llama-server. Model, commits and timings of the runs: sessions 75 and 76. A hit: the probe names the owner's main move exactly, on lion-windows whose main move is one of the 9 movement classes. A false move: a movement class named where the owner labeled still or asleep, or empty. The 15 test windows were not scored or probed.
+First scores against the owner's move labels (MC-19, 2026-12-21), dev set only (20 windows, 60 lion-windows), with `motion_probe.py score`. No new probe run, no model, no llama-server. The LLM runs are Qwen4-35B-A3B UD-IQ4_XS on llama.cpp b13042 (s75 at commit `ac201cfaee`, s76 video at `e0738702af`; s75_facts_rule uses no model); timings: sessions 75 and 76. A hit: the probe names the owner's main move exactly, on lion-windows whose main move is one of the 9 movement classes. A false move: a movement class named where the owner labeled still or asleep, or empty. The 15 test windows were not scored or probed.
 
 | run | hit rate (moving lion-windows) | false moves (still or asleep, or empty) | off stage, left out | no answer |
 |---|---|---|---|---|
@@ -522,4 +504,4 @@ Against s75_base_r1 (`--against s75_base_r1`):
 - **Gate (D35, baseline run 1 above 65% stops the burst): 19.6%, go on.**
 - **Dev +20 check: no arm reaches the test run** (D39). The check is on run 1; run 2 is reported and agrees.
 - Named moves on the dev set (owner labels, lion-window counts, as printed): super snaps 6, 3 blinks 3, heartbeats 3, 7-star 6, head set 6, sleeping lion 3, waking lion 6, other (see note) 12.
-- Sources: `logs/motion/labels.csv`, `logs/motion/runs/s75_*` and `s76_*` (`score.md`, `score_vs_s75_base_r1.md`), git-ignored.
+- Sources: `logs/motion/labels.csv`, `logs/motion/runs/s75_*` and `s76_*` (`score_vs_s75_base_r1.md`; the baseline's own row in `s75_base_r1/score.md`), git-ignored.

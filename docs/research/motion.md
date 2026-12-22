@@ -155,28 +155,8 @@ Answered 2026-12-09 (MC-17): DECISIONS D35. Section d's sessions are now s74 onw
 - [RTMPose, arXiv 2303.07399](https://arxiv.org/pdf/2303.07399.pdf), [DIS optical flow, arXiv 1603.03590](https://arxiv.org/abs/1603.03590), [NVIDIA OpenCV optical flow](https://developer.nvidia.com/blog/opencv-optical-flow-algorithms-with-nvidia-turing-gpus).
 - Searches for pose estimation on lion dance costumes or mascots returned no direct study.
 
-## f. Results on the dev set (session 77, 2026-12-22)
-Scores (M: `motion_probe.py score`; full table with intervals in BENCHMARKS.md session 77), run 1 / run 2, hit rate of 51 moving lion-windows: baseline 19.6% / 17.6%, facts as text 27.5% / 27.5%, video at 1 fps 21.6% / 17.6%; facts_rule (one run) 19.6%. The gate is open and no arm passes the +20 check, so no test run (D39). Section c's gate and Rule M were not moved.
-
-**What the baseline gets wrong** (M: s75_base_r1, dev windows only, counted from its probe.csv and the dev rows of labels.csv; not scorer output). No lion-window had rise or drop as the owner's main move.
-
-| owner's main move | lion-windows | hits | what the probe said instead |
-|---|---|---|---|
-| other | 13 | 0 | still or asleep 9, rise 4 |
-| head shake or snaps | 12 | 0 | rise 3, drop 3, stunt lift or stack 3, step or travel 2, still or asleep 1 |
-| prop pick-up or drop | 6 | 1 | drop 4, still or asleep 1 |
-| stunt lift or stack | 5 | 0 | rise 3, drop 1, prop pick-up or drop 1 |
-| small jump | 3 | 0 | step or travel 3 |
-| bow | 3 | 0 | head shake or snaps 3 |
-| step or travel | 9 | 9 | |
-
-- By count the largest misses are **other** (13) and **head shake or snaps** (12). Stunt lift or stack, small jump and bow were never hit.
-- The only class it gets reliably is step or travel. It answered rise or drop although the owner gave neither as a main move.
-- Not moving: of 3 still or asleep lion-windows the probe said drop for 2 (the two false moves); it said off stage for all 3 empty ones.
-- Limits: one performance, one camera, lion-windows in one window are not independent, and several classes have 3 to 6 examples.
-
 ## f. Results (s77, 2026-12-22, dev set only)
-All numbers (M): `motion_probe.py score` against the owner's labels (MC-19); full tables in BENCHMARKS.md session 77.
+Scores (M): `motion_probe.py score` against the owner's labels (MC-19); full tables in BENCHMARKS.md session 77.
 
 | arm | run 1 hit rate | run 2 hit rate | run 1 false moves | dev +20 |
 |---|---|---|---|---|
@@ -201,3 +181,4 @@ The gate opened (19.6%, not above 65%), no arm passed the dev +20 check, and Bur
 - 9 of the 10 run 1 hits are step or travel. Head shake or snaps, stunts, small jumps and bows are never right in run 1.
 - The probe answers rise or drop for many lion-windows, but no dev lion-window has either as the owner's main move.
 - Not moving: the 3 lion-windows labeled empty were answered off stage (not a false move by D35's definition); 2 of the 3 labeled still or asleep were answered drop.
+- Limits: one performance, one camera, lion-windows in one window are not independent, and several classes have 3 to 6 examples.

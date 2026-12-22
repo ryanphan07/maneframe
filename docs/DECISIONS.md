@@ -281,14 +281,6 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 
 ## 2026-12-22
 
-### D39. Burst 5 dev gate: open, and no arm goes to the test run
-- Decision: the baseline's run 1 hit rate on the dev set is 10 of 51 (19.6%), so D35's 65% gate does not stop the burst. No candidate's run 1 reaches the dev +20 check (facts as text 14 of 51, +7.8 points; facts_rule 10 of 51, +0.0; video at 1 fps 11 of 51, +2.0), so no arm goes to s78. There is no test run, Burst 5 ends here, and the 15 test windows stay unprobed (BENCHMARKS session 77).
-- Alternative considered: taking the best arm (facts as text) to the test run anyway; tuning the colors, thresholds or prompts on the dev labels and scoring again.
-- Why: D35 set the +20 check before any score, and Rule M needs a gain of 20 points, which a +7.8 dev result does not suggest; test windows can be probed once per arm, so they are worth more unused.
-- Tradeoff: facts as text might have a small real gain that 51 lion-windows cannot show; Burst 5 ends with no change to what the app sees.
-
-## 2026-12-22
-
 ### D39. Burst 5 closes: the gate opened, no arm reaches the test run
 - Decision: D35's gate is open (s75_base_r1 hit rate 10 of 51 = 19.6%, not above 65%). No candidate passes the dev +20 check on run 1 (s75_facts_r1 +7.8 points, s75_facts_rule +0.0, s76_video_r1 +2.0), so **no arm goes to s78**, there is no test run, and Burst 5 closes with the dev numbers (BENCHMARKS session 77). The app is unchanged. The 15 test windows stay labeled and unprobed.
 - Alternative considered: taking the best arm (facts as text) to the test windows anyway; tuning the facts, colors or prompt on the dev labels and scoring again.

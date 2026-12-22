@@ -1,4 +1,4 @@
-# Maneframe: current state (2026-12-08; v0.3.1 released 2026-11-13, later work listed under Unreleased in CHANGELOG.md)
+# Maneframe: current state (2026-12-22; v0.3.1 released 2026-11-13, later work listed under Unreleased in CHANGELOG.md)
 
 What exists today. Verified means checked by a test or by a run; untested means written but never exercised. Next work: `docs/TASKS.md`.
 
