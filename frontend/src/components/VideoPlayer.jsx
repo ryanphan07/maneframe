@@ -31,6 +31,20 @@ const VideoPlayer = ({ videoUrl, jobId, apiBase, commentaryQuips, readyUntil = n
     let played = new Set();
     let audio = null;
     let originalVolume = null;
+    let userChangedVolume = false;
+
+    const duck = () => {
+      if (originalVolume === null) originalVolume = video.volume;
+      userChangedVolume = false;
+      video.volume = DUCKED_VOLUME;
+    };
+
+    // A change while ducked that is not our own is the listener's choice: restore to that instead.
+    const handleVolumeChange = () => {
+      if (originalVolume === null || (video.volume === DUCKED_VOLUME && !userChangedVolume)) return;
+      userChangedVolume = true;
+      originalVolume = video.volume;
+    };
 
     const restoreVolume = () => {
       if (originalVolume !== null) {
@@ -62,8 +76,7 @@ const VideoPlayer = ({ videoUrl, jobId, apiBase, commentaryQuips, readyUntil = n
 
         const clip = new Audio(quip.audio_url);
         audio = clip;
-        if (originalVolume === null) originalVolume = video.volume;
-        video.volume = DUCKED_VOLUME;
+        duck();
 
         const done = () => {
           if (audio !== clip) return;
@@ -116,12 +129,14 @@ const VideoPlayer = ({ videoUrl, jobId, apiBase, commentaryQuips, readyUntil = n
     video.addEventListener('pause', handlePause);
     video.addEventListener('play', handlePlay);
     video.addEventListener('ended', stopAll);
+    video.addEventListener('volumechange', handleVolumeChange);
     return () => {
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('seeking', handleSeeking);
       video.removeEventListener('pause', handlePause);
       video.removeEventListener('play', handlePlay);
       video.removeEventListener('ended', stopAll);
+      video.removeEventListener('volumechange', handleVolumeChange);
       stopAll();
     };
   }, []);
