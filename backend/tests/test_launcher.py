@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 import socket
+import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -643,3 +645,24 @@ def test_ffmpeg_path_and_warmup_message_reach_the_backend(tmp_path, monkeypatch,
     assert launcher.main() == 0
     assert envs[1]["FFMPEG_PATH"] == r"C:\data\tools\ffmpeg\ffmpeg.exe"
     assert "Warming up the language model (the first start after a download can take a few minutes)..." in capsys.readouterr().out
+
+
+def test_redirected_output_is_line_buffered(tmp_path):
+    # os._exit skips the final flush, so only lines already written reach the file.
+    code = """
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("launcher", sys.argv[1])
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+def stop_here():
+    print("first line")
+    os._exit(0)
+launcher.os.path.isfile = lambda path: True
+launcher.data_dir = stop_here
+launcher.main()
+"""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
+    with open(tmp_path / "out.txt", "wb") as out:
+        subprocess.run([sys.executable, "-c", code, str(ROOT / "packaging" / "launcher.py")],
+                       stdout=out, env=env, check=True, timeout=60)
+    assert (tmp_path / "out.txt").read_text().splitlines() == ["first line"]
