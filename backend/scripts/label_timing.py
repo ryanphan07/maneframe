@@ -27,6 +27,21 @@ a Wilson 95% interval. The interval treats every moment or quip as independent, 
 Moments are counted over the whole clip, so a window that failed, or that --max-windows left out, counts as missed.
 The score is about timing only: it says nothing about whether a line is funny, grounded or about the labeled move, and
 a run with more quips gets more pairs by chance.
+
+Chance level. The same quips scored at unrelated times: all quips of a clip are moved later by one amount, wrapping
+around at the end of the clip, and the pairs are counted again. That keeps the number of quips and their spacing and
+breaks only the link to the moments. Nothing is random: the shifts are spread evenly over the whole clip, one every
+SHIFT_STEP_MS but at most MAX_SHIFTS, and include no shift. Reported per clip: the mean number of moments hit over all
+shifts, and the share of shifts that hit at least as many as observed (never 0, since no shift is one of them). Clips
+shift independently, so the total's mean is the sum of the clip means and its share is over all combinations of shifts.
+The clip length is `clip_seconds` in the run's stats file. A run from before that was recorded gets an estimate: its
+highest window number times the current WINDOW_SECONDS, or the last moment or quip if that is later.
+Limits of the chance level:
+  - Quips and moments may both follow the music, so beating chance does not show that a line is about the move.
+  - A short clip with few moments can show little: many shifts score the same.
+  - The first and last quip can come close together where the shift wraps, closer than the app would allow.
+  - Quips are moved over the whole clip, also into windows that failed or that --max-windows left out.
+It is a comparison, not a pass or fail rule.
 """
 import csv
 import json
@@ -40,6 +55,10 @@ from blind_review import wilson
 from app.config import settings
 from app.services.commentary import finalize_timeline
 from app.services.video_processor import sanitize_filename
+
+
+SHIFT_STEP_MS = 100
+MAX_SHIFTS = 2000  # per clip
 
 
 class LabelScoreError(ValueError):
@@ -73,6 +92,52 @@ def match(moments: List[float], quips: List[float], window: float) -> List[Tuple
             row[j] = best
         below = row
     return [(m[i] / 1000, q[j] / 1000) for i, j in below[0][2]]
+
+
+def _count_ms(m: List[int], q: List[int], w: int) -> int:
+    """Most pairs at most w apart, from sorted times. When the two earliest times cannot pair, the earlier of them can
+    pair with nothing later either, so it is skipped."""
+    i = j = pairs = 0
+    while i < len(m) and j < len(q):
+        distance = q[j] - m[i]
+        if distance > w:
+            i += 1
+        elif distance < -w:
+            j += 1
+        else:
+            pairs, i, j = pairs + 1, i + 1, j + 1
+    return pairs
+
+
+def pair_count(moments: List[float], quips: List[float], window: float) -> int:
+    """len(match(moments, quips, window)) without choosing the pairs, which is much faster."""
+    return _count_ms(sorted(round(t * 1000) for t in moments), sorted(round(t * 1000) for t in quips), round(window * 1000))
+
+
+def hit_counts(moments: List[float], quips: List[float], window: float, clip_seconds: float) -> List[int]:
+    """One clip's chance level: item k is the number of shifts at which k moments have a quip."""
+    m = sorted(round(t * 1000) for t in moments)
+    q = [round(t * 1000) for t in quips]
+    w = round(window * 1000)
+    length = max([round(clip_seconds * 1000), 1] + [t + 1 for t in m + q])  # no time may wrap when nothing is shifted
+    shifts = max(1, min(MAX_SHIFTS, length // SHIFT_STEP_MS))
+    counts = [0] * (min(len(m), len(q)) + 1)
+    for k in range(shifts):
+        shift = k * length // shifts
+        counts[_count_ms(m, sorted((t + shift) % length for t in q), w)] += 1
+    return counts
+
+
+def combine_hit_counts(clips: List[List[int]]) -> List[int]:
+    """The same for several clips together, over every combination of their shifts (a convolution, in whole numbers)."""
+    total = [1]
+    for counts in clips:
+        longer = [0] * (len(total) + len(counts) - 1)
+        for i, a in enumerate(total):
+            for j, b in enumerate(counts):
+                longer[i + j] += a * b
+        total = longer
+    return total
 
 
 def score(moments: List[float], quips: List[float], window: float) -> Score:
@@ -128,9 +193,28 @@ def read_labels(path: Path) -> Dict[str, Dict[str, List[float]]]:
     return clips
 
 
-def read_run(path: Path) -> Tuple[Dict[Tuple[str, str], List[Dict[str, object]]], List[str], List[str], List[str]]:
-    """(quips by (style, clip), styles, clips, warnings) for a saved eval run. The clips include those the stats file
-    knows of that have no quip."""
+class ClipLength(NamedTuple):
+    seconds: float
+    recorded: bool  # False: worked out from the window numbers
+
+
+def _clip_lengths(windows: List[Dict[str, object]]) -> Dict[str, ClipLength]:
+    """The length of each clip in a stats file's window entries."""
+    lengths: Dict[str, ClipLength] = {}
+    for w in windows:
+        recorded = w.get("clip_seconds") is not None
+        seconds = float(w["clip_seconds"]) if recorded else float(w.get("window") or 0) * settings.WINDOW_SECONDS
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError(f"{w['clip']} has the length {seconds}")
+        known = lengths.get(w["clip"], ClipLength(0.0, False))
+        lengths[w["clip"]] = max(known, ClipLength(seconds, recorded), key=lambda n: (n.recorded, n.seconds))
+    return lengths
+
+
+def read_run(path: Path) -> Tuple[Dict[Tuple[str, str], List[Dict[str, object]]], List[str], List[str], List[str],
+                                  Optional[Dict[str, ClipLength]]]:
+    """(quips by (style, clip), styles, clips, warnings, clip lengths) for a saved eval run. The clips include those the
+    stats file knows of that have no quip. The lengths are None without a stats file."""
     fields, rows = _read_csv(path, "run CSV")
     if not {"clip", "t", "style", "text"} <= set(fields):
         raise LabelScoreError(f"{path} is not an eval run CSV: it needs the columns clip, t, style and text")
@@ -143,6 +227,7 @@ def read_run(path: Path) -> Tuple[Dict[Tuple[str, str], List[Dict[str, object]]]
     styles = sorted({style for style, _ in quips})
     clips = list(dict.fromkeys(clip for _, clip in quips))
     warnings: List[str] = []
+    lengths: Optional[Dict[str, ClipLength]] = None
     stats_path = path.with_suffix(".stats.json")
     if not stats_path.exists():
         warnings.append(f"no {stats_path.name} beside the run: it may be unfinished, and a clip with no quips cannot be seen")
@@ -150,13 +235,15 @@ def read_run(path: Path) -> Tuple[Dict[Tuple[str, str], List[Dict[str, object]]]
         try:
             stats = json.loads(stats_path.read_text(encoding="utf-8"))
             arm = stats.get("arm") or {}
-            seen = [w["clip"] for w in stats["windows"] + arm.get("failed_windows", [])]
+            windows = stats["windows"] + arm.get("failed_windows", [])
+            seen = [w["clip"] for w in windows]
+            lengths = _clip_lengths(windows)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise LabelScoreError(f"Cannot read {stats_path}: {type(exc).__name__}: {exc}") from exc
         if arm and not arm.get("complete"):
             raise LabelScoreError(f"The run {path} did not finish (its stats file says complete: false)")
         clips = list(dict.fromkeys(clips + seen))
-    return quips, styles, clips, warnings
+    return quips, styles, clips, warnings, lengths
 
 
 def _rate(k: int, n: int) -> str:
@@ -166,14 +253,37 @@ def _rate(k: int, n: int) -> str:
     return f"{k} of {n} = {k / n:.1%} (Wilson 95% {max(low, 0.0):.1%} to {min(high, 1.0):.1%})"
 
 
-def _lines(name: str, s: Score) -> List[str]:
+def _chance(observed: int, moments: int, counts: List[int], shifts: str) -> str:
+    n = sum(counts)
+    expected = sum(k * c for k, c in enumerate(counts)) / n
+    share = sum(counts[observed:]) / n
+    return (f"{expected:.1f} of {moments} = {expected / moments:.1%}; "
+            f"{'under 0.1%' if share < 0.001 else f'{share:.1%}'} of {shifts} score {observed} or more")
+
+
+def _lines(name: str, s: Score, counts: Optional[List[int]], shifts: str = "shifts") -> List[str]:
     matched = len(s.distances)
     median = f"{statistics.median(s.distances):.2f} s over {matched} pairs" if matched else "no pairs"
     return [
         f"  {name}",
         f"    labeled moments with a quip:  {_rate(matched, s.moments)}",
+        *([f"    expected by chance:           {_chance(matched, s.moments, counts, shifts)}"] if counts else []),
         f"    quips near no labeled moment: {_rate(s.near_none, s.quips)}",
         f"    median distance of the pairs: {median}",
+    ]
+
+
+def _chance_head(lengths: Optional[Dict[str, ClipLength]]) -> List[str]:
+    """The header lines on the chance level. `lengths` holds the scored clips, or is None without a stats file."""
+    if lengths is None:
+        return ["No chance level: the run has no stats file, so the length of its clips is not known."]
+    estimated = [f"{clip} ({n.seconds:g} s)" for clip, n in lengths.items() if not n.recorded]
+    return [
+        "Expected by chance: all quips of a clip moved later by the same amount, wrapping at the end of the clip, and "
+        f"scored again; the mean over even shifts, one every {SHIFT_STEP_MS / 1000:g} s, at most {MAX_SHIFTS} per clip, "
+        "counting the unshifted quips as one of them.",
+        f"Clip length ESTIMATED, not recorded in the stats file, for: {', '.join(estimated)}" if estimated
+        else "Clip lengths are the ones recorded in the stats file.",
     ]
 
 
@@ -185,7 +295,7 @@ def report(labels_path: Path, run_path: Path, window: Optional[float] = None) ->
     if not math.isfinite(window) or window < 0:
         raise LabelScoreError(f"The window must be 0 seconds or more, not {window}")
     labels = read_labels(labels_path)
-    quips, styles, clips, warnings = read_run(run_path)
+    quips, styles, clips, warnings, lengths = read_run(run_path)
 
     moments: Dict[str, List[float]] = {}
     for clip in clips:
@@ -205,22 +315,37 @@ def report(labels_path: Path, run_path: Path, window: Optional[float] = None) ->
             f"{', '.join(named) if named else 'no file names'} (names are compared as sanitized, ignoring case)"
         )
 
+    if lengths is not None:
+        for clip, times in moments.items():
+            last = max(times + [q["timestamp"] for style in styles for q in quips.get((style, clip), [])])
+            known = lengths.get(clip, ClipLength(0.0, False))
+            if last > known.seconds:  # a time just past a recorded end is rounding; further out the record is wrong
+                known = ClipLength(last, known.recorded and last - known.seconds <= SHIFT_STEP_MS / 1000)
+            lengths[clip] = known
+        lengths = {clip: lengths[clip] for clip in moments}
+
     total_rows = dropped = 0
     sections: List[str] = []
     for style in styles:
         sections.append(f"style {style}")
         scores: List[Score] = []
+        chances: List[List[int]] = []
         for clip, times in moments.items():
             rows = quips.get((style, clip), [])
             kept = finalize_timeline(rows, math.inf) if rows else []
             total_rows += len(rows)
             dropped += len(rows) - len(kept)
-            s = score(times, [q["timestamp"] for q in kept], window)
+            kept_times = [q["timestamp"] for q in kept]
+            s = score(times, kept_times, window)
             scores.append(s)
-            sections += _lines(clip, s)
+            if lengths is not None:
+                chances.append(hit_counts(times, kept_times, window, lengths[clip].seconds))
+            sections += _lines(clip, s, chances[-1] if chances else None)
         pooled = Score(sum(s.moments for s in scores), sum(s.quips for s in scores), sum(s.near_none for s in scores),
                        [d for s in scores for d in s.distances])
-        sections += _lines(f"total ({len(scores)} clip{'s' if len(scores) != 1 else ''})", pooled)
+        sections += _lines(f"total ({len(scores)} clip{'s' if len(scores) != 1 else ''})", pooled,
+                           combine_hit_counts(chances) if chances else None,
+                           "shifts" if len(scores) == 1 else "combinations of shifts")
 
     head = [
         f"Labels {labels_path.name}, run {run_path.name}",
@@ -228,6 +353,7 @@ def report(labels_path: Path, run_path: Path, window: Optional[float] = None) ->
         f"Quip times are the run's t. {dropped} of {total_rows} quips on the scored clips fall inside the app's "
         f"{settings.MIN_QUIP_GAP_SEC:g} s minimum gap and are left out, as in a job; audio shifting is not reproduced.",
         "Timing only: not humor, grounding, or whether the line is about the labeled move.",
+        *_chance_head(lengths),
     ]
     head += [f"WARNING: {w}" for w in warnings]
     unlabeled = [c for c in clips if c not in moments]
