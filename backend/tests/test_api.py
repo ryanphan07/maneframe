@@ -481,3 +481,21 @@ def test_a_very_long_filename_is_shortened_on_disk_only(client, upload_dir, fake
     assert os.listdir(upload_dir / "videos") == [stored]
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "completed"
     assert job_store.get(job_id).filename == name
+
+
+def test_a_failed_deletion_is_tried_again_by_the_cleanup(upload_dir, monkeypatch):
+    video = upload_dir / "videos" / ("d" * 32 + "_busy.mp4")
+    video.write_bytes(b"x")
+    frames = upload_dir / "frames" / ("d" * 32)
+    frames.mkdir(parents=True)
+    monkeypatch.setattr(pipeline_module, "_failed_deletions", set())
+    with video.open("rb"), monkeypatch.context() as patch:  # Windows refuses to delete an open file; the patch does it elsewhere
+
+        def refuse(path, *a, **k):
+            raise PermissionError("in use")
+
+        patch.setattr(pipeline_module.os, "remove", refuse)
+        pipeline_module.cleanup_job_files("d" * 32, str(video))
+    assert video.exists() and not frames.exists()
+    pipeline_module.purge_expired_jobs()
+    assert not video.exists() and not pipeline_module._failed_deletions

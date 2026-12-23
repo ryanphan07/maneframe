@@ -46,20 +46,41 @@ def friendly_error(exc: BaseException) -> str:
     return GENERIC_FAILURE
 
 
+# Paths that could not be deleted (Windows refuses while a file is being read); the cleanup loop tries them again.
+_failed_deletions: set = set()
+
+
+def _delete(path: str) -> None:
+    """Delete a file or folder. Never raises; what stays behind is remembered for the next try."""
+    try:
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        if path not in _failed_deletions:
+            logger.warning("Could not delete %s; will try again", path, exc_info=True)
+            _failed_deletions.add(path)
+        return
+    _failed_deletions.discard(path)
+
+
 def cleanup_job_files(job_id: str, video_path: str) -> None:
     """Delete the job's video, frames dir, audio dir and rendered exports. Never raises."""
-    if os.path.exists(video_path):
-        try:
-            os.remove(video_path)
-        except OSError:
-            logger.exception("Could not delete video for job %s", job_id)
+    if video_path:
+        _delete(video_path)
     for sub in ("frames", "audio", "exports"):
-        shutil.rmtree(os.path.join(settings.UPLOAD_DIR, sub, job_id), ignore_errors=True)
+        _delete(os.path.join(settings.UPLOAD_DIR, sub, job_id))
     forget_job_locks(job_id)
 
 
 def purge_expired_jobs() -> int:
-    """Forget jobs past their TTL and delete their files. Call this instead of job_store.purge_expired alone."""
+    """Forget jobs past their TTL and delete their files, and retry earlier failed deletions. Call this instead of
+    job_store.purge_expired alone."""
+    for path in list(_failed_deletions):
+        _delete(path)
     paths = job_store.video_paths()
     purged = job_store.purge_expired()
     for job_id in purged:
