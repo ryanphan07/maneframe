@@ -14,6 +14,16 @@ def clean_job_store():
 
 
 @pytest.fixture(autouse=True)
+def fresh_tts_breaker():
+    """The voice service breaker is module state; failures made on purpose in one test must not silence the next."""
+    from app.services.tts import reset_breaker
+
+    reset_breaker()
+    yield
+    reset_breaker()
+
+
+@pytest.fixture(autouse=True)
 def isolated_data_dirs(tmp_path_factory, monkeypatch):
     """Every test gets its own UPLOAD/LABELS dirs (export dirs live under UPLOAD_DIR). Starting the app runs sweep_uploads,
     which deletes files in UPLOAD_DIR, so a test must never see the real one. Tests that need a specific dir override this."""
