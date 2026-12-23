@@ -165,6 +165,8 @@ Scores (M): `motion_probe.py score` against the owner's labels (MC-19); full tab
 | facts_rule, no LLM | 10 of 51 (19.6%) | one run | 1 of 6 | no |
 | video at 1 fps | 11 of 51 (21.6%) | 9 of 51 (17.6%) | 2 of 6 | no |
 
+**Constant answer (E, arithmetic on the owner's counts in the table below; calculated after the fact).** Always answering "other", the owner's most common main move, would score 13 of 51 (25.5%). That is above the baseline (10 and 9 of 51), and the best variant, facts as text, is one lion-window higher (14 of 51), so no variant clearly beat it. It is picked with the labels in view, so it is a reference point, not a method that could be used. The gate only asked whether the baseline was too high; it, the +20 check, Rule M and D39 are unchanged.
+
 The gate opened (19.6%, not above 65%), no arm passed the dev +20 check, and Burst 5 closed without a test run (D39).
 
 ### What the baseline gets wrong (M: s75_base_r1 `probe.csv` against `labels.csv`, dev rows only)
@@ -181,4 +183,4 @@ The gate opened (19.6%, not above 65%), no arm passed the dev +20 check, and Bur
 - 9 of the 10 run 1 hits are step or travel. Head shake or snaps, stunts, small jumps and bows are never right in run 1.
 - The probe answers rise or drop for many lion-windows, but no dev lion-window has either as the owner's main move.
 - Not moving: the 3 lion-windows labeled empty were answered off stage (not a false move by D35's definition); 2 of the 3 labeled still or asleep were answered drop.
-- Limits: one performance, one camera, lion-windows in one window are not independent, and several classes have 3 to 6 examples.
+- Limits: one performance, one camera, lion-windows in one window are not independent, and several classes have 3 to 6 examples. Five of the seven class counts in the table are multiples of three, with three lions per window: this suggests the lions often move together, so the 51 lion-windows hold fewer than 51 independent examples (an inference, not a measurement).

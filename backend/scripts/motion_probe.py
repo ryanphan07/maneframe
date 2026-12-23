@@ -616,6 +616,19 @@ def score(windows: List[Row], labels: List[Row], probe: List[Row], set_name: str
     return {k: c[k] for k in ("moving", "hits", "not_moving", "false_moves", "off_stage", "no_answer")}
 
 
+def constant_answer(windows: List[Row], labels: List[Row], set_name: str) -> Tuple[Optional[str], int, int]:
+    """(class, its count, moving lion-windows): the movement class the owner gave as main move most often on the set,
+    so the hits of always answering it. A tie goes to the first in MOVES. The class is None with no moving lion-window."""
+    table = label_table(labels)
+    mains = [table[(w["wid"], lion)]["main"].strip() for w in windows if w["set"] == set_name for lion in LIONS]
+    c = Counter(m for m in mains if m in MOVES)
+    moving = sum(c.values())
+    if not moving:
+        return None, 0, 0
+    best = max(MOVES, key=lambda m: c[m])
+    return best, c[best], moving
+
+
 def _rate(k: int, n: int) -> str:
     if not n:
         return f"{k} of 0 (no lion-windows)"
@@ -672,6 +685,9 @@ def report(windows: List[Row], labels: List[Row], runs: Dict[str, Tuple[Dict[str
            "|---|---|---|---|---|"]
     for run, c in s.items():
         out.append(f"| {run} | {_rate(c['hits'], c['moving'])} | {_rate(c['false_moves'], c['not_moving'])} | {c['off_stage']} | {c['no_answer']} |")
+    answer, k, moving = constant_answer(windows, labels, set_name)
+    out += ["", (f'- constant answer (always "{answer}", picked with the labels in view: a reference point, not a usable '
+                 f"method): {_rate(k, moving)}") if moving else "- constant answer: no moving lion-windows, so there is none"]
     base = s[against] if against else s[name]
     out += ["", f"- dev gate (D35, baseline run 1 above 65% stops the burst), read on {against or name}: " + (
         ("STOP" if gate_stops(base) else "go on") if set_name == "dev" else "applies to the dev set only")]
