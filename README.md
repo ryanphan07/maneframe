@@ -45,7 +45,7 @@ Browser (React/Vite)                    FastAPI backend                         
 Key design points:
 - Motion-based crop: wide stage shots are cropped once per video to where the bright, moving performers are, so the model sees them at useful resolution.
 - Windowed analysis: one LLM call per 10 s window, passing the last two quips to avoid repeats.
-- Server-side scheduling: an audio line never starts before the previous one ends plus 0.3 s. It is shifted up to 2 s later, otherwise dropped. Lines without audio are still shown.
+- Server-side scheduling: an audio line never starts before the previous one ends plus 0.3 s. It is shifted up to 2 s later, otherwise dropped; the finished quip list shows a dropped line as skipped, with the reason. Lines without audio are still shown.
 - Styles and continuity: `hype`, `deadpan` or `broadcast` commentary from a dropdown; each window gets the previous quips and a lion dance glossary. Output is schema-constrained (`LLM_JSON_SCHEMA`).
 - Progressive results: audio is synthesized per window, so the finished part of the commentary plays while the rest is still being analyzed.
 - Phone clips: HEVC, unreadable, rotated, HDR (HLG/PQ) and oversized (long side above `TRANSCODE_MAX_SIDE`, including H.264) uploads are converted to upright SDR H.264 first (at most 1080p and 30 fps, HDR tone-mapped to SDR; a 40 s 4K 120 fps HDR clip converts in about a minute). The H.264 size and HDR triggers were tested on tiny generated clips only, not a real 4K H.264 clip.

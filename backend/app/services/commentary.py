@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from app.config import settings
-from app.schemas.events import CommentaryPartial, CommentaryQuip, CommentaryResponse, SkippedRange
+from app.schemas.events import CommentaryPartial, CommentaryQuip, CommentaryResponse, DroppedQuip, SkippedRange
 from app.services import llm as llm_service
 from app.services import tts as tts_service
 from app.services import video_processor as video_processor_service
@@ -73,10 +73,11 @@ def schedule_quips(
     quips: List[Dict[str, Any]],
     video_duration: Optional[float] = None,
     logged: Optional[set] = None,
+    dropped: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Keep spoken quips from overlapping: shift late by up to MAX_SHIFT_SEC, else drop. Quips without audio never block.
     Progressive runs reschedule the whole timeline every window; pass the same `logged` set each time so a given shift or
-    drop is logged once."""
+    drop is logged once. Each dropped quip is appended to `dropped` (if given) with a reason the user can read."""
     def _first_time(key: Any) -> bool:
         if logged is None:
             return True
@@ -97,6 +98,13 @@ def schedule_quips(
                 if shift > settings.MAX_SHIFT_SEC or (video_duration is not None and new_start >= video_duration):
                     if _first_time(("drop", start)):
                         logger.warning("Dropping quip at t=%.2f: would need a %.2fs shift (max %.2fs) or start after the video ends", start, shift, settings.MAX_SHIFT_SEC)
+                    if dropped is not None:
+                        reason = "It would have talked over the line before it"
+                        if shift <= settings.MAX_SHIFT_SEC:
+                            reason += ", and there was no time left in the video to say it afterwards."
+                        else:
+                            reason += ", and waiting for that line to finish would have made it too late."
+                        dropped.append({"timestamp": start, "text": quip["text"], "reason": reason})
                     continue
                 if _first_time(("shift", start, round(new_start, 2))):
                     logger.info("Shifting quip from t=%.2f to t=%.2f to avoid audio overlap", start, new_start)
@@ -301,7 +309,8 @@ async def process_video_commentary(
     await _report("synthesizing", 90)
 
     with_audio = _with_audio(normalized_quips)
-    scheduled = schedule_quips(with_audio, duration, schedule_logged)
+    dropped: List[Dict[str, Any]] = []
+    scheduled = schedule_quips(with_audio, duration, schedule_logged, dropped)
     kept_urls = {q["audio_url"] for q in scheduled if q["audio_url"]}
     for q in with_audio:
         if q["audio_url"] and q["audio_url"] not in kept_urls:
@@ -317,4 +326,5 @@ async def process_video_commentary(
         total_windows=total_windows,
         audio_available=audio_available,
         style=style,
+        dropped=[DroppedQuip(**q) for q in dropped],
     )

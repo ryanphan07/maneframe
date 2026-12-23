@@ -334,6 +334,20 @@ def test_schedule_drops_quip_shifted_past_video_end():
     assert times(commentary_module.schedule_quips([aq(0.0, 4.0), aq(3.9)], video_duration=60.0)) == [0.0, pytest.approx(4.3)]
 
 
+def test_schedule_reports_each_dropped_quip_with_a_reason():
+    dropped = []
+    commentary_module.schedule_quips([aq(0.0, 6.0), aq(1.0, text="late"), aq(7.0)], dropped=dropped)
+    assert [(q["timestamp"], q["text"]) for q in dropped] == [(1.0, "late")]
+    assert "too late" in dropped[0]["reason"]
+    dropped = []
+    commentary_module.schedule_quips([aq(0.0, 4.0), aq(3.9)], video_duration=4.2, dropped=dropped)
+    assert "no time left in the video" in dropped[0]["reason"]
+
+
+def test_result_saved_without_dropped_quips_still_loads():
+    assert CommentaryResponse.model_validate({"quips": []}).dropped == []
+
+
 def test_remove_clip_file_deletes_only_mp3_in_job_folder(audio_dir):
     audio_dir.mkdir(parents=True)
     clip = audio_dir / "audio_1.00_ab12cd34.mp3"
@@ -359,6 +373,7 @@ async def test_dropped_quip_audio_file_is_deleted(monkeypatch, one_window, audio
     monkeypatch.setattr(tts_module, "generate_audio_clip", clip)
     result = await commentary_module.process_video_commentary("v.mp4", job_id="job1")
     assert [q.timestamp for q in result.quips] == [1.0]
+    assert result.dropped and all(q.text and q.reason for q in result.dropped)
     assert sorted(os.listdir(audio_dir)) == ["audio_1.00_aaaaaaaa.mp3"]
 
 

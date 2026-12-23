@@ -627,6 +627,8 @@ def stop(proc):
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)  # redirected output is otherwise held back in blocks
     if not os.path.isfile(PYTHON) or not os.path.isfile(LLAMA):
         raise Stop("This folder is incomplete (python\\ or llama\\ is missing). Unzip the whole package again.")
     data = data_dir()

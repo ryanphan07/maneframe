@@ -80,6 +80,37 @@ describe('commentary playback while the list grows', () => {
     expect(screen.getByText(/Commentary ready up to 1:05/)).toBeInTheDocument();
   });
 
+  it('lists a dropped quip as skipped, with the reason, and never plays it', () => {
+    const dropped = [{ timestamp: 2, text: 'too crowded', reason: 'It would have talked over the line before it.' }];
+    const { container } = render(player({ commentaryQuips: [quip(1, 'first'), quip(6, 'third')], dropped, processingStatus: 'completed', jobId: null }));
+    const rows = [...container.querySelectorAll('.commentary-display > div')].map((row) => row.textContent);
+    expect(rows[1]).toBe('2s: too crowded Skipped: It would have talked over the line before it.');
+    expect(rows).toHaveLength(3);
+    const video = videoOf(container);
+    setVideo(video, { paused: false, volume: 1 });
+    tick(video, 2.5);
+    expect(clips.map((c) => c.url)).toEqual(['/audio/1.mp3']);
+  });
+
+  it.each([
+    ['keeps the volume the listener chose while a clip was ducking', [0.8], 0.8],
+    ['keeps it when the listener ends on the ducked level', [0.8, 0.3], 0.3],
+    ['restores the earlier volume when the listener changed nothing', [], 1],
+  ])('%s', (_name, changes, expected) => {
+    const { container } = render(player({ commentaryQuips: [quip(1, 'first')] }));
+    const video = videoOf(container);
+    setVideo(video, { paused: false, volume: 1 });
+    tick(video, 1.5);
+    fireEvent.volumeChange(video); // the event for the ducking itself
+    expect(video.volume).toBe(0.3);
+    changes.forEach((volume) => {
+      setVideo(video, { volume });
+      fireEvent.volumeChange(video);
+    });
+    act(() => { clips[0].onended(); });
+    expect(video.volume).toBe(expected);
+  });
+
   it('plays a quip once and never replays it after the list refreshes', () => {
     const a = quip(1, 'first');
     const { container, rerender } = render(player({ commentaryQuips: [a], readyUntil: 4 }));
