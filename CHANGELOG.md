@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Choosing a `.mkv`, `.webm` or other unsupported file is refused in the browser before the finished commentary is cleared, and a "busy" (409) upload answer keeps the finished job on the page.
+- A very long file name no longer breaks the upload on Windows: the stored name is cut to 80 characters.
+- A video being read when its job expires is deleted on a later cleanup pass instead of at the next start.
+- Launcher: a full disk during a download says so and how much space is needed; the model chooser reads the free space again; the app's own addresses use 127.0.0.1.
+- Two exports of one job with different options no longer share the caption and filter graph files.
 - `start.ps1`: new `LLAMA_EXTRA_ARGS` setting appends extra arguments to the llama-server command (D33, s71). For a split GGUF (`-00001-of-0000N.gguf`), it checks that every part exists before starting, including the s72 fix so a 1-of-1 file is no longer treated as missing parts. It prints the llama-server command it runs. The packaged launcher does not read `LLAMA_EXTRA_ARGS`.
 - Launcher: when the model that failed to load is already the smallest in `models.json`, the out-of-memory message no longer tells the user to choose 9; it says: "This PC could not load <model>, the smallest model: not enough graphics memory. Close other programs and start Maneframe again." Other models keep the old text. Internal: `recommend()` lost its unused `gpu_bytes` parameter. No API changes.
 
