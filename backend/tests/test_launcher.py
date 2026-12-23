@@ -1,4 +1,5 @@
 """Tests for packaging/launcher.py (the portable package's first-run chooser, downloader and helpers)."""
+import errno
 import hashlib
 import importlib.util
 import json
@@ -643,6 +644,7 @@ def test_ffmpeg_path_and_warmup_message_reach_the_backend(tmp_path, monkeypatch,
 
     monkeypatch.setattr(launcher.time, "sleep", interrupt)
     assert launcher.main() == 0
+    assert envs[1]["PUBLIC_BASE_URL"].startswith("http://127.0.0.1:")
     assert envs[1]["FFMPEG_PATH"] == r"C:\data\tools\ffmpeg\ffmpeg.exe"
     assert "Warming up the language model (the first start after a download can take a few minutes)..." in capsys.readouterr().out
 
@@ -803,7 +805,7 @@ def test_running_json_exists_only_while_the_app_answers(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher.urllib.request, "urlopen", lambda *a, **k: FakeResp(b"", 0, 200, FakeClock(), 0, 1))
     monkeypatch.setattr(launcher.time, "sleep", interrupt)
     assert launcher.main() == 0
-    assert seen == {"stale_at_start": False, "url": f"http://localhost:{launcher.PREFERRED_BACKEND_PORT}"}
+    assert seen == {"stale_at_start": False, "url": f"http://127.0.0.1:{launcher.PREFERRED_BACKEND_PORT}"}
     assert not os.path.exists(launcher.running_path(str(tmp_path)))
     lock = launcher.take_instance_lock(str(tmp_path))  # released on the way out
     assert lock
@@ -900,3 +902,43 @@ def test_a_stopped_download_offers_the_same_model_again(tmp_path, monkeypatch):
 
 def _manifest_models():
     return json.loads((ROOT / "packaging" / "models.json").read_text(encoding="utf-8"))["models"]
+
+
+# ---- a full disk ----
+
+def test_a_full_disk_during_the_download_says_so_and_does_not_retry(tmp_path, monkeypatch):
+    calls = []
+
+    def full(*a, **k):
+        calls.append(1)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(launcher, "_fetch", full)
+    with pytest.raises(launcher.Stop) as stop:
+        launcher.download_file("http://x/m.gguf", str(tmp_path / "m.gguf"), 3 * GB, "0" * 64, out=quiet)
+    text = str(stop.value)
+    assert "disk is full" in text and "5.0 GB free" in text and "internet" not in text and len(calls) == 1
+
+
+def test_a_full_disk_message_counts_every_file_of_the_model(tmp_path):
+    def full(url, path, size, sha256, **k):
+        raise launcher.DiskFull("one file")
+
+    with pytest.raises(launcher.DiskFull, match="13.0 GB free"):  # 10 + 1 GB of files and 2 GB spare
+        launcher.ensure_model(_entry(), str(tmp_path), quiet, downloader=full)
+
+
+def test_chooser_reads_the_free_space_again(tmp_path, monkeypatch):
+    models = launcher.load_manifest(str(ROOT / "packaging" / "models.json"))
+    free = [GB]
+    monkeypatch.setattr(launcher, "free_disk_bytes", lambda p: free[0])
+    asked = []
+
+    def answer(_):
+        asked.append(1)
+        if len(asked) == 2:
+            free[0] = 500 * GB  # the user made room
+        return "9"
+
+    assert launcher.choose_model(models, 32 * GB, [], str(tmp_path), answer, quiet)["key"] == "9"
+    assert len(asked) == 2

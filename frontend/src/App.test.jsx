@@ -72,6 +72,16 @@ describe('upload size limit', () => {
     expect(axios.post).not.toHaveBeenCalled();
   });
 
+  it('refuses a file type the server cannot take and names the accepted ones', async () => {
+    axios.get.mockResolvedValue(stylesResponse);
+    const { container } = render(<App />);
+    await waitFor(() => expect(screen.getByLabelText('Commentary style')).toHaveValue('hype'));
+    expect(container.querySelector('input[type="file"]')).toHaveAttribute('accept', '.mp4,.mov,.avi');
+    pick(container, new File(['x'], 'dance.mkv', { type: 'video/x-matroska' }));
+    expect(toast.error).toHaveBeenCalledWith('This file type is not supported. Choose an .mp4, .mov, .avi video.', { position: 'top-right' });
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
   it('uploads a clip under the limit', async () => {
     axios.get.mockResolvedValue({ data: { ...stylesResponse.data, max_upload_mb: 2048 } });
     axios.post.mockResolvedValue({ data: { job_id: 'j1' } });
@@ -160,18 +170,34 @@ describe('resume after a page refresh', () => {
 
   it('stores the job id, filename and style when an upload starts, and clears it on the next upload', async () => {
     axios.get.mockResolvedValue(stylesResponse);
-    axios.post.mockResolvedValueOnce({ data: { job_id: 'j1' } }).mockResolvedValueOnce({ data: { job_id: 'j2' } });
+    axios.post.mockResolvedValueOnce({ data: { job_id: 'j1' } });
     const { container } = render(<App />);
     await waitFor(() => expect(screen.getByLabelText('Commentary style')).toHaveValue('hype'));
     const input = container.querySelector('input[type="file"]');
     await act(async () => { fireEvent.change(input, { target: { files: [new File(['x'], 'clip.mp4', { type: 'video/mp4' })] } }); });
     expect(JSON.parse(localStorage.getItem('maneframe.job'))).toEqual({ jobId: 'j1', fileName: 'clip.mp4', style: 'hype' });
 
-    // the next upload clears the entry before the new job id is known
-    axios.post.mockImplementationOnce(() => { expect(localStorage.getItem('maneframe.job')).toBeNull(); return Promise.resolve({ data: { job_id: 'j2' } }); });
+    // the old entry stays until the server accepts the next upload
+    axios.post.mockImplementationOnce(() => { expect(JSON.parse(localStorage.getItem('maneframe.job')).jobId).toBe('j1'); return Promise.resolve({ data: { job_id: 'j2' } }); });
     await act(async () => { FakeSocket.instances[0].send({ status: 'error', progress: 0, message: 'x' }); });
     await act(async () => { fireEvent.change(input, { target: { files: [new File(['x'], 'next.mp4', { type: 'video/mp4' })] } }); });
     expect(JSON.parse(localStorage.getItem('maneframe.job')).jobId).toBe('j2');
+  });
+
+  it('keeps the finished job and its commentary when the server is busy', async () => {
+    localStorage.setItem('maneframe.job', JSON.stringify(saved));
+    serve(Promise.resolve({ data: { status: 'completed', progress: 100, result: { quips: [quip(2, 'done quip')], total_windows: 3, skipped: [] } } }));
+    const { container } = render(<App />);
+    await screen.findByText(/done quip/);
+    axios.post.mockRejectedValueOnce({ response: { status: 409, data: { detail: 'Another clip is still being processed.' } } });
+    await act(async () => {
+      fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'next.mp4', { type: 'video/mp4' })] } });
+    });
+    expect(toast.error).toHaveBeenCalledWith('Another clip is still being processed.', { position: 'top-right' });
+    expect(screen.getByText(/done quip/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download video' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('maneframe.job'))).toEqual(saved);
   });
 
   it('reconnects the WebSocket and shows partial quips for a running job', async () => {

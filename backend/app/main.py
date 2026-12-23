@@ -20,7 +20,7 @@ from app.services import llm as llm_service
 from app.services import tts as tts_service
 from app.services.jobs import TERMINAL, JobNotFoundError, job_store
 from app.services.pipeline import cleanup_job_files, purge_expired_jobs, run_pipeline, sweep_uploads
-from app.services.video_processor import validate_upload_metadata, sanitize_filename
+from app.services.video_processor import validate_upload_metadata, sanitize_filename, shorten_filename
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
@@ -123,7 +123,7 @@ async def upload_video(background_tasks: BackgroundTasks, file: UploadFile = Fil
         raise HTTPException(status_code=400, detail=str(e))
 
     job_id = uuid.uuid4().hex
-    video_path = os.path.join(VIDEO_DIR, f"{job_id}_{safe_name}")
+    video_path = os.path.join(VIDEO_DIR, f"{job_id}_{shorten_filename(safe_name)}")
     try:
         def _save() -> None:
             with open(video_path, "wb") as buffer:
@@ -132,13 +132,17 @@ async def upload_video(background_tasks: BackgroundTasks, file: UploadFile = Fil
         await asyncio.to_thread(_save)
         if job_store.has_active():  # another upload finished saving first
             raise HTTPException(status_code=409, detail=BUSY_DETAIL)
-        job_store.create(video_path, job_id=job_id, style=style)
+        job_store.create(video_path, job_id=job_id, style=style, filename=safe_name)
     except BaseException:
         cleanup_job_files(job_id, video_path)
         raise
 
     background_tasks.add_task(run_pipeline, job_id, video_path, style)
     return {"job_id": job_id, "filename": safe_name}
+
+
+def _upload_name(job) -> str:
+    return job.filename or os.path.basename(job.video_path).removeprefix(f"{job.job_id}_")
 
 
 def job_result(job) -> Optional[dict]:
@@ -232,7 +236,7 @@ async def export_job(job_id: str, captions: bool = True, aspect: str = "original
     and trim); renders it if needed."""
     path = await _rendered_export(job_id, captions, aspect, start, end)
     job = job_store.get(job_id)
-    original = os.path.basename(job.video_path).removeprefix(f"{job_id}_")
+    original = _upload_name(job)
     suffix = ""
     if aspect != "original":
         suffix += "_" + aspect.replace(":", "x")
@@ -272,7 +276,7 @@ async def _label_context(job_id: str) -> LabelContext:
         digest = await asyncio.to_thread(label_service.video_hash, job.video_path)
     except OSError:
         raise HTTPException(status_code=404, detail="The video is no longer available.")
-    return LabelContext(digest, job.duration, os.path.basename(job.video_path).removeprefix(f"{job_id}_"))
+    return LabelContext(digest, job.duration, _upload_name(job))
 
 
 @app.get("/api/jobs/{job_id}/labels")

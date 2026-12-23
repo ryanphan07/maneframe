@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
-import { uploadSizeError } from './uploadLimit';
+import { ACCEPTED_EXTENSIONS, uploadSizeError, uploadTypeError } from './uploadLimit';
 import VideoPlayer from './components/VideoPlayer';
 import ExportControls from './components/ExportControls';
 import { exportFileName, exportParams } from './exportOptions';
@@ -299,30 +299,34 @@ function App() {
     const file = input.files[0];
     if (!file) return;
 
-    const tooBig = uploadSizeError(file.size, maxUploadMb);
-    if (tooBig) { // rejected before any upload; a job already on screen is left alone
-      toast.error(tooBig, { position: 'top-right' });
+    const refused = uploadTypeError(file.name) || uploadSizeError(file.size, maxUploadMb);
+    if (refused) { // rejected before any upload; a job already on screen is left alone
+      toast.error(refused, { position: 'top-right' });
       input.value = '';
       return;
     }
 
-    teardownSocket();
-    jobIdRef.current = null;
-    terminalRef.current = false;
-    attemptsRef.current = 0;
-    setCommentaryQuips([]);
-    setReadyUntil(null);
-    lastPartialFetchRef.current = 0;
-    setAudioAvailable(true);
-    setSkipped({ ranges: [], total: 0 });
-    setDropped([]);
+    // The job on screen is forgotten only once the server answers: a "busy" refusal gives it back.
+    const previous = { processingStatus, progress, statusMessage, errorMessage };
+    const forgetPreviousJob = () => {
+      teardownSocket();
+      jobIdRef.current = null;
+      terminalRef.current = false;
+      attemptsRef.current = 0;
+      setCommentaryQuips([]);
+      setReadyUntil(null);
+      lastPartialFetchRef.current = 0;
+      setAudioAvailable(true);
+      setSkipped({ ranges: [], total: 0 });
+      setDropped([]);
+      setExportJob(null);
+      setResumed(false);
+      clearJob();
+    };
     setErrorMessage('');
     setStatusMessage('');
     setProgress(0);
-    setExportJob(null);
-    setResumed(false);
     setNotice('');
-    clearJob();
     setProcessingStatus('uploading');
 
     const formData = new FormData();
@@ -332,6 +336,7 @@ function App() {
     try {
       const { data } = await axios.post(`${API_BASE}/api/upload`, formData);
       const jobId = data.job_id;
+      forgetPreviousJob();
       jobIdRef.current = jobId;
       saveJob({ jobId, fileName: file.name, style });
       setExportJob({ jobId, fileName: file.name });
@@ -345,6 +350,15 @@ function App() {
       connectSocket(jobId);
     } catch (error) {
       console.error('Error uploading video:', error);
+      if (error?.response?.status === 409) {
+        setProcessingStatus(previous.processingStatus);
+        setProgress(previous.progress);
+        setStatusMessage(previous.statusMessage);
+        setErrorMessage(previous.errorMessage);
+        toast.error(errorDetail(error, 'Another clip is still being processed.'), { position: 'top-right' });
+        return;
+      }
+      forgetPreviousJob();
       fail(errorDetail(error, 'Failed to upload video.'));
     } finally {
       input.value = '';
@@ -381,7 +395,7 @@ function App() {
     <div className="App">
       <header className="App-header">
         <h1>Maneframe</h1>
-        <input type="file" accept="video/*" onChange={handleVideoUpload} disabled={inFlight || !style} />
+        <input type="file" accept={ACCEPTED_EXTENSIONS.join(',')} onChange={handleVideoUpload} disabled={inFlight || !style} />
         <label style={{ marginLeft: '0.75rem' }}>
           Style{' '}
           <select value={style} onChange={(e) => setStyle(e.target.value)} disabled={inFlight} aria-label="Commentary style">

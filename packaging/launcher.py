@@ -6,6 +6,7 @@ python\\ (private Python), backend\\app, frontend\\dist, llama\\llama-server.exe
 One copy runs per data folder: a second start opens the running one in the browser, or says it is still starting.
 """
 import ctypes
+import errno
 import hashlib
 import http.client
 import json
@@ -49,6 +50,20 @@ ERROR_ALREADY_EXISTS = 183
 
 class Stop(Exception):
     """A clean, explained exit: the message is printed, the exit code is non-zero."""
+
+
+class DiskFull(Stop):
+    """A download ran out of disk space."""
+
+
+def is_disk_full(e):
+    return getattr(e, "errno", None) == errno.ENOSPC or getattr(e, "winerror", None) in (39, 112)
+
+
+def disk_full_message(label, need, folder):
+    return (f"The disk is full, so the download of {label} stopped. It needs {need / GB:.1f} GB free in {folder} "
+            f"({(need - DISK_MARGIN) / GB:.1f} GB still to download + {DISK_MARGIN / GB:.0f} GB spare). "
+            "Free up space and start Maneframe again; the download resumes where it stopped.")
 
 
 def data_dir():
@@ -392,6 +407,7 @@ def choose_model(models, ram, gpus, models_dir, input_fn=input, out=print, extra
         if key not in keys:
             out(f"Please type {' or '.join(keys)}, or just press Enter.")
             continue
+        free = free_disk_bytes(models_dir)  # read again: the user may have just made room
         problem = disk_problem(keys[key], models_dir, free, extra)
         if problem:
             out(problem)
@@ -586,6 +602,9 @@ def download_file(url, dest, size, sha256, label=None, retries=DOWNLOAD_RETRIES,
                 continue
         except (OSError, http.client.HTTPException) as e:
             out("")
+            if is_disk_full(e):  # not a connection problem, and retrying cannot help
+                have = os.path.getsize(partial) if os.path.isfile(partial) else 0
+                raise DiskFull(disk_full_message(label, max(size - have, 0) + DISK_MARGIN, os.path.dirname(dest)))
             if progressed():
                 attempt = 0
             if attempt >= retries:
@@ -638,7 +657,10 @@ def ensure_model(entry, data, out=print, downloader=None):
             continue
         out(f"Downloading {part['file']} ({format_size(part['size'])}) from huggingface.co/{entry['repo']}")
         t0 = time.time()
-        downloader(file_url(entry, part), path, part["size"], part["sha256"], label=part["file"], out=out)
+        try:
+            downloader(file_url(entry, part), path, part["size"], part["sha256"], label=part["file"], out=out)
+        except DiskFull:  # say what the whole model still needs, not only this file
+            raise DiskFull(disk_full_message(part["file"], bytes_needed(entry, models_dir) + DISK_MARGIN, models_dir))
         out(f"  {part['file']} downloaded and checked in {time.time() - t0:.0f} s")
         mark_verified(data, part)
     cfg = read_config(data)
@@ -812,7 +834,7 @@ def run(data, change_model):
             "UPLOAD_DIR": os.path.join(data, "uploads"),
             "LABELS_DIR": os.path.join(data, "labels"),
             "LLM_BASE_URL": llama_base,
-            "PUBLIC_BASE_URL": f"http://localhost:{backend_port}",
+            "PUBLIC_BASE_URL": f"http://127.0.0.1:{backend_port}",
             "FFMPEG_PATH": ffmpeg,
             "PYTHONDONTWRITEBYTECODE": "1",
         })
@@ -829,7 +851,7 @@ def run(data, change_model):
             if time.time() > deadline:
                 raise Stop(f"The backend did not start in {BACKEND_READY_TIMEOUT} seconds. See {os.path.join(logs, 'backend.log')}")
             time.sleep(1)
-        url = f"http://localhost:{backend_port}"
+        url = f"http://127.0.0.1:{backend_port}"
         write_running(data, url)
         webbrowser.open(url)
         print(f"\nManeframe is running at {url}\nLeave this window open. Close it, or press Ctrl+C, to stop Maneframe.")
