@@ -169,6 +169,7 @@ Then set `TTS_ENGINE=kokoro` (and `KOKORO_VOICE=af_nicole`, the default voice) i
 | `TTS_VOICE`, `TTS_RATE`, `TTS_TIMEOUT_SECONDS`, `TTS_CONCURRENCY`, `TTS_RETRIES`, `TTS_RETRY_DELAY_SECONDS`, `TTS_ENABLED` | en-US-GuyNeural, +10%, 30, 1, 1, 1, true | Speech |
 | `MAX_SHIFT_SEC` | 2.0 | Largest delay allowed to avoid audio overlap |
 | `LABELS_DIR` | `data/labels` | Where moment labels are stored, one `<sha256 of the video>.json` per clip; git-ignored and kept after jobs expire |
+| `LABEL_MATCH_SECONDS` | 2.0 | Eval only: how far a quip may be from a labeled moment when `eval_commentary.py --labels` scores a run |
 | `FFMPEG_PATH`, `EXPORT_TIMEOUT_SECONDS`, `TRANSCODE_TIMEOUT_SECONDS` | bundled, 1800, 3600 | ffmpeg for mp4 export: empty uses the binary from `imageio-ffmpeg` (installed by requirements.txt); set a path to use your own |
 | `EXPORT_DUCK_DB`, `EXPORT_QUIP_LUFS` | -14, -14 | mp4 export: how far the original audio is lowered under a quip, and the loudness each quip is normalized to |
 | `TRANSCODE_MAX_SIDE`, `TRANSCODE_MAX_FPS` | 1920, 30 | A clip is converted when it is HEVC or unreadable, rotated, HDR (HLG/PQ), or its long side is above `TRANSCODE_MAX_SIDE`; the copy is scaled to at most that long side and frame rate and HDR is tone-mapped to SDR. Frame rate alone does not trigger a conversion |
@@ -179,6 +180,8 @@ Then set `TTS_ENGINE=kokoro` (and `KOKORO_VOICE=af_nicole`, the default voice) i
 The system prompt is `backend/app/prompts/commentary_system.txt` plus `lion_dance_glossary.txt` (marked DRAFT until reviewed), an optional `examples.txt` (added only when it has real examples) and the chosen style from `prompts/styles/*.txt`. Restart the backend after editing. Each window also gets the last two windows' summaries and recent quips as earlier context.
 
 To compare prompts or styles: list clip paths in `eval/clips.txt`, run `python scripts/eval_commentary.py --styles hype,deadpan` from `backend/` (LLM step only; needs llama-server), rate the rows in `eval/results/<timestamp>.csv`, (add `--prepared-dir <folder>` for HEVC/HDR phone clips so they are converted like a job's), then `python scripts/eval_commentary.py --summarize` prints the mean rating per prompt hash and style.
+
+To check timing against your own moment labels, download `GET /api/labels.csv` and run `python scripts/eval_commentary.py --labels maneframe_labels.csv --run ../eval/results/<timestamp>.csv` from `backend/` (no model). It reports, per clip and in total, how many labeled moments have a quip within `LABEL_MATCH_SECONDS` (`--label-window` overrides it), how many quips are near no labeled moment, and the median distance. It measures timing only, not humor or grounding, and uses the model's timestamps: a job can still shift or drop a line to fit its audio.
 
 ## Tests
 
