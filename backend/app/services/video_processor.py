@@ -18,6 +18,7 @@ class UnusableVideo(ValueError):
     """The video cannot be sampled; the message is safe to show to the user."""
 
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".avi"}
+MAX_STORED_NAME = 80  # characters; a long name would push the stored path past what Windows accepts
 
 Box = Tuple[float, float, float, float]  # (x0, y0, x1, y1) as fractions of the frame
 
@@ -30,6 +31,14 @@ def sanitize_filename(filename: str) -> str:
     basename = os.path.basename(filename)
     sanitized = re.sub(r"[^a-zA-Z0-9_\.-]", "_", basename)
     return sanitized.lstrip(".")
+
+
+def shorten_filename(filename: str, limit: int = MAX_STORED_NAME) -> str:
+    """The name cut to `limit` characters, keeping the extension."""
+    if len(filename) <= limit:
+        return filename
+    stem, ext = os.path.splitext(filename)
+    return stem[: max(limit - len(ext), 1)] + ext
 
 
 def validate_upload_metadata(filename: str, file_size: int) -> None:

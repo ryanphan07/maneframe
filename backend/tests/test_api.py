@@ -470,3 +470,14 @@ def test_upload_just_over_the_limit_still_reaches_the_backstop(client, monkeypat
     resp = upload(client, big)
     assert resp.status_code == 400
     assert "1MB" in resp.json()["detail"]
+
+
+def test_a_very_long_filename_is_shortened_on_disk_only(client, upload_dir, fake_ai, video_bytes):
+    name = "a" * 300 + ".avi"
+    resp = upload(client, video_bytes, name)
+    assert resp.status_code == 200 and resp.json()["filename"] == name
+    job_id = resp.json()["job_id"]
+    stored = f"{job_id}_" + "a" * 76 + ".avi"
+    assert os.listdir(upload_dir / "videos") == [stored]
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "completed"
+    assert job_store.get(job_id).filename == name
