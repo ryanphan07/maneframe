@@ -25,7 +25,6 @@ QUIP_COMPRESSOR = "acompressor=threshold=-24dB:ratio=3:attack=5:release=80"
 DUCK_MERGE_GAP_SEC = 0.5  # quips closer than this share one ducked stretch instead of pumping the volume
 NO_AUDIO_CAPTION_SEC = 3.0
 CRF = 23
-CAPTIONS_FILE = "captions.ass"
 GRAPH_FILE = "filter_graph.txt"
 STDERR_TAIL = 2000
 ASPECTS = ("original", "9:16")
@@ -498,7 +497,10 @@ async def render_export(
         items = select_trim_quips(export_quips(job_id, quips), start, end)
         folder = export_dir(job_id)
         os.makedirs(folder, exist_ok=True)
-        partial = os.path.basename(final)[: -len(".mp4")] + ".partial.mp4"
+        # every file of a render carries the variant, so two exports of one job never write over each other's
+        variant = os.path.basename(final)[: -len(".mp4")]
+        partial = variant + ".partial.mp4"
+        graph_file = f"filter_graph_{variant}.txt"
         length = (end if end is not None else duration) - (start or 0.0)
         try:
             has_audio = await _has_audio_stream(ffmpeg, video_path, folder)
@@ -511,13 +513,14 @@ async def render_export(
                 out_w, out_h = vertical[4], vertical[5]
             captions_file = None
             if captions:
-                captions_file = CAPTIONS_FILE
+                captions_file = f"captions_{variant}.ass"
                 with open(os.path.join(folder, captions_file), "w", encoding="utf-8") as f:
                     f.write(build_ass(items, out_w, out_h, vertical=vertical is not None, zone_for=zone_for))
-            with open(os.path.join(folder, GRAPH_FILE), "w", encoding="utf-8") as f:
+            with open(os.path.join(folder, graph_file), "w", encoding="utf-8") as f:
                 f.write(build_filter_graph(length, has_audio, items, captions_file, vertical=vertical, pan_x=pan_x, fit=fit))
             args = build_ffmpeg_args(
-                ffmpeg, video_path, partial, length, has_audio, _relative_audio(items, folder), start=start,
+                ffmpeg, video_path, partial, length, has_audio, _relative_audio(items, folder),
+                graph_file=graph_file, start=start,
             )
             try:
                 code, stderr = await _run(args, folder, settings.EXPORT_TIMEOUT_SECONDS)

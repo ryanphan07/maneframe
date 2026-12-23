@@ -319,7 +319,7 @@ async def test_real_render_with_300_quips_stays_under_the_command_line_limit(upl
     assert os.path.getsize(out) > 0
     assert sum(len(a) + 1 for a in seen["args"]) < 32000  # the Windows CreateProcess limit is 32767
     assert len(seen["args"]) > 600  # one -i per quip, none of the graph
-    assert (upload_dir / "exports" / job_id / "filter_graph.txt").read_text().count("adelay") == 300
+    assert (upload_dir / "exports" / job_id / "filter_graph_captions1.txt").read_text().count("adelay") == 300
 
 
 # ---- 9:16 and trim -----------------------------------------------------------------------------
@@ -592,3 +592,31 @@ async def test_real_render_keeps_a_line_that_comes_after_the_source_sound_ends(u
     assert len(samples) / rate == pytest.approx(10.0, abs=0.15)  # as long as the picture, not the source sound
     assert peak(6.3, 7.7) > 3000      # the line is heard
     assert peak(8.5, 9.8) < 200       # silence after it
+
+
+@pytest.mark.anyio
+async def test_exports_with_different_options_use_their_own_work_files(upload_dir, monkeypatch):
+    job_id = "e" * 32
+    video = upload_dir / "v.mp4"
+    video.write_bytes(b"x")
+    graphs = []
+
+    async def fake_run(args, cwd, timeout):
+        graphs.append(args[args.index("-filter_complex_script") + 1])
+        (upload_dir / "exports" / job_id / args[-1]).write_bytes(b"mp4")
+        return 0, ""
+
+    async def no_audio(*a):
+        return False
+
+    monkeypatch.setattr(export_module, "_probe_video", lambda p: (320, 240, 20.0))
+    monkeypatch.setattr(export_module, "resolve_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(export_module, "_has_audio_stream", no_audio)
+    monkeypatch.setattr(export_module, "_run", fake_run)
+    quips = [{"timestamp": 1.0, "text": "hi", "audio_url": None, "duration_sec": None}]
+    await export_module.render_export(job_id, str(video), quips, captions=True)
+    await export_module.render_export(job_id, str(video), quips, captions=True, end=10.0)
+    folder = upload_dir / "exports" / job_id
+    assert graphs == ["filter_graph_captions1.txt", "filter_graph_captions1_e10.txt"]
+    for graph, captions in zip(graphs, ("captions_captions1.ass", "captions_captions1_e10.ass")):
+        assert f"subtitles={captions}" in (folder / graph).read_text() and (folder / captions).is_file()
