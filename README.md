@@ -211,7 +211,7 @@ npm run lint
 npm run build
 npm run test:e2e    # optional: real browser against the real stack, needs the model
 ```
-CI runs the backend tests on Windows and the frontend test, lint and build on Linux; test counts are in [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) Commands. Backend tests fake the LLM and edge-tts and use real tiny videos and a real mp3; the real Piper, Kokoro and ffmpeg tests are skipped without them.
+CI runs the backend tests on Windows, the frontend test, lint and build on Linux, and a browser smoke check on Windows (`npm run test:smoke`: upload to downloaded mp4 with a fake model and no voice); test counts are in [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) Commands. Backend tests fake the LLM and edge-tts and use real tiny videos and a real mp3; the real Piper, Kokoro and ffmpeg tests are skipped without them.
 
 `npm run test:e2e` (Playwright, Chromium with autoplay allowed) is kept out of `npm test`. It builds `frontend/dist`, starts llama-server from `backend/.env` (`LLAMA_SERVER_PATH`, `LLM_MODEL_PATH`, `LLM_MMPROJ_PATH`, `LLM_BASE_URL`) unless one is already healthy there, and starts the backend on port 8000 (that port must be free; uploads go to `logs/e2e/data`, not the real uploads folder). It needs `shorter_test.mp4` and `hoco_40s.mp4` in your Downloads folder (override with `E2E_CLIP_SHORT`, `E2E_CLIP_LONG`), `ffprobe` on PATH (or `FFPROBE_PATH`), and the Playwright browser (`npx playwright install chromium`). Screenshots per scenario land in `logs/e2e/` (git-ignored). `E2E_CHANNEL=msedge` runs Edge instead of Chromium. Everything the run started is stopped at the end.
 Not covered by automated tests: the real edge-tts service and what the audio sounds like.

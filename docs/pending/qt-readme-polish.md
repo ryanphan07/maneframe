@@ -20,9 +20,11 @@ For a later session to fold in.
 - Why: the task allowed only numbers that are in docs/BENCHMARKS.md.
 - Tradeoff: the judge, bf16 and LoRA rows are less concrete.
 
-## Merge note
-- PR #35 (qt-player-small-fixes) edits the "Server-side scheduling" bullet, next to a bullet edited here. If they
-  conflict, keep both edits.
+## Merge with main (2026-12-23)
+- origin/main merged. README conflict: kept both bullet edits; added the CI browser smoke check to Tests.
+- Not folded in: the README lines proposed in `s78-first-run-fixes.md` (late lines, download retries, one running copy,
+  job expiry).
+- CONVENTIONS Commands still says 776 backend and 36 frontend; the merged tree has 869 and 40.
 
 ## Open issues
 - The demo GIF and video were not re-recorded or compared with the current UI.
