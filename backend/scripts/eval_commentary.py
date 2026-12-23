@@ -314,6 +314,7 @@ async def eval_clip(clip: str, style: str, prompt_hash: str, max_windows: Option
             window_log.append({
                 "clip": Path(clip).name, "window": i + 1, "seconds": round(time.monotonic() - began, 1),
                 "prompt_tokens": [c["prompt_tokens"] for c in calls], "calls": len(calls),
+                "clip_seconds": round(duration, 3),  # the whole clip, also under --max-windows; label_timing.py reads it
             })
         context.update(result)
         if ROTATION is not None:

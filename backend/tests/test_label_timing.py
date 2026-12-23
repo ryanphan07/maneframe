@@ -1,7 +1,10 @@
 """Scoring quip times against labeled moments (scripts/label_timing.py). Every label and quip here is made up."""
+import asyncio
 import csv
 import json
+import random
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -12,6 +15,7 @@ import eval_commentary as ev  # noqa: E402
 import label_timing as lt  # noqa: E402
 
 from app.config import settings  # noqa: E402
+from app.services import commentary, llm, video_processor  # noqa: E402
 from app.services import labels as labels_service  # noqa: E402
 
 
@@ -205,3 +209,150 @@ def test_the_option_prints_the_report_and_needs_both_files(tmp_path, capsys, mon
     monkeypatch.setattr(sys, "argv", ["eval_commentary.py", "--labels", str(labels)])
     assert ev.main() == 2
     assert "both --labels CSV and --run CSV" in capsys.readouterr().err
+
+
+# --- chance level ---
+
+IRREGULAR = [4.1, 11.3, 23.8, 31.0, 47.7, 58.2, 66.9, 85.4, 97.6, 113.0]
+
+
+def write_stats(run, windows):
+    run.with_suffix(".stats.json").write_text(json.dumps({"windows": windows}), encoding="utf-8")
+
+
+def chance_lines(out):
+    return [line.split("chance:")[1].strip() for line in out.splitlines() if line.startswith("    expected by chance:")]
+
+
+def test_chance_level_counted_by_hand(tmp_path, monkeypatch):
+    # A 1 s clip, so 10 shifts of 0.1 s. Moments 0.2 and 0.7, quips 0.2 and 0.6, W = 0.1 s:
+    # a quip hits the first moment at 0.1, 0.2 or 0.3 and the second at 0.6, 0.7 or 0.8.
+    #   shift 0.0: 0.2 0.6 -> 2    shift 0.5: 0.7 0.1 -> 2 (0.6 + 0.5 wraps to 0.1)
+    #   shift 0.1: 0.3 0.7 -> 2    shift 0.6: 0.8 0.2 -> 2
+    #   shift 0.2: 0.4 0.8 -> 1    shift 0.7: 0.9 0.3 -> 1
+    #   shift 0.3: 0.5 0.9 -> 0    shift 0.8: 0.0 0.4 -> 0
+    #   shift 0.4: 0.6 0.0 -> 1    shift 0.9: 0.1 0.5 -> 1
+    # Two shifts hit 0, four hit 1, four hit 2: mean (4 * 1 + 4 * 2) / 10 = 1.2 of 2 = 60%; 4 of 10 reach the observed 2.
+    assert lt.hit_counts([0.2, 0.7], [0.2, 0.6], 0.1, 1.0) == [2, 4, 4]
+    monkeypatch.setattr(settings, "MIN_QUIP_GAP_SEC", 0.1)
+    labels = write_labels(tmp_path / "labels.csv", [("h", "a.mp4", [0.2, 0.7])])
+    run = write_run(tmp_path / "run.csv", [("a.mp4", "hype", 0.2), ("a.mp4", "hype", 0.6)])
+    write_stats(run, [{"clip": "a.mp4", "window": 1, "clip_seconds": 1.0}])
+    out = lt.report(labels, run, 0.1)
+    assert chance_lines(out) == ["1.2 of 2 = 60.0%; 40.0% of shifts score 2 or more"] * 2  # the clip, and the total of one clip
+    assert "recorded in the stats file" in out and "ESTIMATED" not in out
+
+
+def test_pair_count_agrees_with_match():
+    rng = random.Random(85)
+    for case in range(400):
+        # whole and half seconds give ties and times exactly 2 s apart; hundredths give everything else
+        step, top = ((0.5, 40), (1, 25), (0.01, 3000))[case % 3]
+        moments, quips = ([rng.randrange(top) * step for _ in range(rng.randrange(13))] for _ in range(2))
+        assert lt.pair_count(moments, quips, 2.0) == len(lt.match(moments, quips, 2.0)), (moments, quips)
+
+
+def test_quips_on_irregular_moments_beat_almost_every_shift():
+    counts = lt.hit_counts(IRREGULAR, IRREGULAR, 2.0, 120.0)
+    assert sum(counts) == 1200 and lt.pair_count(IRREGULAR, IRREGULAR, 2.0) == 10
+    assert 0 < sum(counts[10:]) / 1200 < 0.05  # only shifts of under 2 s either way
+    assert sum(k * c for k, c in enumerate(counts)) / 1200 < 5
+
+
+def test_evenly_spaced_quips_that_hit_everything_show_no_advantage(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "MIN_QUIP_GAP_SEC", 4.0)
+    labels = write_labels(tmp_path / "labels.csv", [("h", "a.mp4", IRREGULAR)])
+    run = write_run(tmp_path / "run.csv", [("a.mp4", "hype", t) for t in range(0, 120, 4)])
+    write_stats(run, [{"clip": "a.mp4", "window": 1, "clip_seconds": 120.0}])
+    out = lt.report(labels, run)
+    assert "labeled moments with a quip:  10 of 10 = 100.0%" in out
+    assert chance_lines(out)[0] == "10.0 of 10 = 100.0%; 100.0% of shifts score 10 or more"
+
+
+def test_two_clips_combined_equal_every_pair_of_shifts():
+    clips = [([0.3, 1.1, 2.6], [0.4, 1.9], 3.0), ([0.5, 2.0], [0.1, 1.0, 2.2], 2.5)]
+    hits = []
+    for moments, quips, seconds in clips:
+        n = round(seconds * 10)
+        hits.append([len(lt.match(moments, [(t + k / 10) % seconds for t in quips], 0.25)) for k in range(n)])
+    pairs = [a + b for a in hits[0] for b in hits[1]]
+    combined = lt.combine_hit_counts([lt.hit_counts(m, q, 0.25, s) for m, q, s in clips])
+    assert combined == [pairs.count(k) for k in range(len(combined))] and sum(combined) == len(pairs) == 30 * 25
+    assert len({*pairs}) > 2  # not a trivial case
+
+
+def test_the_total_combines_the_clips_and_the_report_repeats_exactly(tmp_path):
+    labels = write_labels(tmp_path / "labels.csv", [("h1", "a.mp4", IRREGULAR), ("h2", "b.mp4", [3, 17])])
+    run = write_run(tmp_path / "run.csv", [("a.mp4", "hype", t) for t in IRREGULAR] + [("b.mp4", "hype", 9)])
+    write_stats(run, [{"clip": "a.mp4", "window": 1, "clip_seconds": 120.0}, {"clip": "b.mp4", "window": 1, "clip_seconds": 20.0}])
+    out = lt.report(labels, run)
+    assert out == lt.report(labels, run)
+    a, b, total = chance_lines(out)
+    # b: one quip hits a moment while within 2 s of 3 or 17: 2 * 41 of 200 shifts, so 0.41 expected
+    assert b == "0.4 of 2 = 20.5%; 100.0% of shifts score 0 or more"
+    assert "combinations of shifts score 10 or more" in total and " of 12 = " in total
+
+
+def test_an_old_stats_file_is_marked_as_estimated(tmp_path):
+    labels = write_labels(tmp_path / "labels.csv", [("h1", "a.mp4", [5]), ("h2", "b.mp4", [47.5])])
+    run = write_run(tmp_path / "run.csv", [("a.mp4", "hype", 5), ("b.mp4", "hype", 12)])
+    write_stats(run, [{"clip": "a.mp4", "window": 1}, {"clip": "a.mp4", "window": 3}, {"clip": "b.mp4", "window": 2}])
+    out = lt.report(labels, run)
+    # a: window 3 of 10 s ends at 30 s. b: window 2 ends at 20 s, but the last moment is at 47.5 s
+    assert "ESTIMATED, not recorded in the stats file, for: a.mp4 (30 s), b.mp4 (47.5 s)" in out
+    assert len(chance_lines(out)) == 3
+
+
+def test_a_time_past_the_recorded_end_does_not_wrap(tmp_path):
+    assert lt.hit_counts([1.0], [1.0], 0.0, 1.0)[1] >= 1  # a quip at the very end stays there when nothing is shifted
+    labels = write_labels(tmp_path / "labels.csv", [("h1", "a.mp4", [20.02]), ("h2", "b.mp4", [50])])
+    run = write_run(tmp_path / "run.csv", [("a.mp4", "hype", 5), ("b.mp4", "hype", 5)])
+    write_stats(run, [{"clip": c, "window": 1, "clip_seconds": 20.0} for c in ("a.mp4", "b.mp4")])
+    assert "for: b.mp4 (50 s)" in lt.report(labels, run)  # 0.02 s over is rounding, 30 s over is a wrong length
+
+
+def test_without_a_stats_file_there_is_no_chance_level(tmp_path):
+    labels = write_labels(tmp_path / "labels.csv", [("h", "a.mp4", [1])])
+    out = lt.report(labels, write_run(tmp_path / "run.csv", [("a.mp4", "hype", 1)], stats=False))
+    assert "No chance level: the run has no stats file" in out and not chance_lines(out)
+
+
+def test_a_length_that_is_not_one_is_refused(tmp_path):
+    labels = write_labels(tmp_path / "labels.csv", [("h", "a.mp4", [1])])
+    run = write_run(tmp_path / "run.csv", [("a.mp4", "hype", 1)])
+    write_stats(run, [{"clip": "a.mp4", "window": 1, "clip_seconds": float("nan")}])
+    with pytest.raises(lt.LabelScoreError, match="Cannot read"):
+        lt.report(labels, run)
+
+
+def test_a_clip_with_no_quips_or_no_moments_has_a_chance_level_of_zero(tmp_path):
+    assert lt.hit_counts([5, 9], [], 2.0, 10.0) == lt.hit_counts([], [5, 9], 2.0, 10.0) == [100]
+    assert lt.combine_hit_counts([[100], [2, 4, 4]]) == [200, 400, 400]
+    labels = write_labels(tmp_path / "labels.csv", [("h1", "a.mp4", [1]), ("h2", "quiet.mp4", [5, 9])])
+    run = write_run(tmp_path / "run.csv", [("a.mp4", "hype", 1)])
+    write_stats(run, [{"clip": c, "window": 1, "clip_seconds": 10.0} for c in ("a.mp4", "quiet.mp4")])
+    assert chance_lines(lt.report(labels, run))[1] == "0.0 of 2 = 0.0%; 100.0% of shifts score 0 or more"
+
+
+def test_a_30_minute_clip_is_scored_in_seconds(tmp_path):
+    rng = random.Random(1)
+    moments = [round(rng.uniform(0, 1799), 2) for _ in range(200)]
+    labels = write_labels(tmp_path / "labels.csv", [("h", "long.mp4", moments)])
+    run = write_run(tmp_path / "run.csv", [("long.mp4", "hype", i * 6) for i in range(300)])
+    write_stats(run, [{"clip": "long.mp4", "window": 180, "clip_seconds": 1800.0}])
+    began = time.perf_counter()
+    out = lt.report(labels, run)
+    assert time.perf_counter() - began < 10
+    assert "0 of 300 quips" in out and len(chance_lines(out)) == 2
+
+
+def test_eval_clip_records_the_length_of_the_whole_clip(monkeypatch):
+    async def no_quips(*args, **kwargs):
+        return llm.WindowResult(quips=[])
+
+    monkeypatch.setattr(video_processor, "get_video_duration", lambda path: 34.56789)
+    monkeypatch.setattr(video_processor, "compute_crop_box", lambda path, duration: None)
+    monkeypatch.setattr(commentary, "analyze_window_with_retry", no_quips)
+    log = []
+    asyncio.run(ev.eval_clip("a.mp4", "hype", "p", 2, window_log=log))
+    assert [(w["window"], w["clip_seconds"]) for w in log] == [(1, 34.568), (2, 34.568)]
