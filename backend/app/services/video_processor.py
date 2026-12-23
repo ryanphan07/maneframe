@@ -4,7 +4,7 @@ import math
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -102,6 +102,46 @@ def _probe_frames(cap, duration: float, probe: int):
         yield frame
 
 
+def _grab_from(cap, t: float, fps: float) -> Iterator[Tuple[int, float]]:
+    """Position at or before `t` seconds and grab forward, yielding (frame index, seconds) for each grabbed frame; the
+    caller retrieves the ones it wants.
+
+    A seek turns a time into a frame number with the average frame rate, so when the rate is uneven it can land seconds
+    late: seek further back until it does not. Seconds are the frame's own, counted from the first frame (some AVI files
+    start above 0). Once they stop advancing (some containers report 0), they are index / fps instead."""
+    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+    origin = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000 if cap.grab() else 0.0
+    back = 0.0
+    while True:
+        at = max(0.0, t - back)
+        cap.set(cv2.CAP_PROP_POS_MSEC, at * 1000)
+        index = int(cap.get(cv2.CAP_PROP_POS_FRAMES))
+        if cap.grab():
+            msec = cap.get(cv2.CAP_PROP_POS_MSEC)
+            timed = msec > 0 or index == 0
+            seconds = msec / 1000 - origin if timed else index / fps
+            if at <= 0 or not timed or seconds <= t + 0.5 / fps + 1e-6:
+                break
+        elif at <= 0:
+            return
+        back = back * 2 or 1.0
+    while True:
+        yield index, seconds
+        if not cap.grab():
+            return
+        index += 1
+        if timed:
+            now = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000 - origin
+            timed = now > seconds
+        seconds = now if timed else index / fps
+
+
+def _later_than(t: float, fps: float) -> float:
+    """The frame to use for time `t` is the first one later than this: half an average frame before `t`, with `t` first
+    rounded to the average frame grid as a seek does, so a constant-rate clip gives exactly the frame a seek would."""
+    return (int(t * fps + 0.5) - 0.5) / fps + 1e-6
+
+
 def _span(profile, keep=0.2, smooth=7, gap=10):
     """Largest high-energy run in a 1-D motion profile (ignores isolated flicker far from the action). A huge `gap`
     returns the whole extent of the energy above `keep` instead, so separate groups count together."""
@@ -195,8 +235,6 @@ def motion_track(
         background = np.median(np.stack(probe), axis=0)
         lit = np.stack(probe).max(axis=0) > min_brightness
         step = max(1, int(round(fps / TRACK_FPS)))
-        cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
-        first = index = int(cap.get(cv2.CAP_PROP_POS_FRAMES))
         hits = np.zeros(background.shape, np.int32)
         boxes: List[Optional[Box]] = []
         seg = 0
@@ -211,12 +249,17 @@ def motion_track(
             y0, y1 = _span(mask.sum(axis=1), keep=0.1, gap=10**6)
             return float(x0 / gw), float(y0 / gh), float(x1 / gw), float(y1 / gh)
 
-        while True:
-            t = index / fps - start
-            if t >= end - start or not cap.grab():
+        first = None
+        for index, seconds in _grab_from(cap, start, fps):
+            if first is None:
+                if seconds <= _later_than(start, fps):
+                    continue
+                first = index
+            t = seconds - start
+            if t >= end - start - 1e-6:  # frame times are floats: one on a boundary belongs to what starts there
                 break
             if (index - first) % step == 0:
-                while seg < count - 1 and t >= (seg + 1) * seg_sec:
+                while seg < count - 1 and t >= (seg + 1) * seg_sec - 1e-6:
                     boxes.append(close_segment())
                     hits[:] = 0
                     seg += 1
@@ -224,7 +267,6 @@ def motion_track(
                 if ok and frame is not None:
                     gray = small_gray(frame)
                     hits += ((np.abs(gray - background) > thresh) & lit).astype(np.int32)
-            index += 1
         boxes.append(close_segment())
         boxes += [None] * (count - len(boxes))
         return boxes
@@ -301,16 +343,14 @@ def sample_window_frames(
         if not fps or fps <= 0:
             raise UnusableVideo("The video has no usable frame rate, so it cannot be analyzed.")
         times = [start + (end - start) * (i + 0.5) / n for i in range(n)]
-        # One seek to the first sample, then a forward pass: grab() skips the frames in between without converting them,
+        # Seek to the first sample, then a forward pass: grab() skips the frames in between without converting them,
         # which is much cheaper than a keyframe seek and decode per sample.
-        cap.set(cv2.CAP_PROP_POS_MSEC, times[0] * 1000)
-        index = int(cap.get(cv2.CAP_PROP_POS_FRAMES))
+        grabbed = _grab_from(cap, times[0], fps)
         for t in times:
-            target = int(t * fps + 0.5)  # the frame a seek to t lands on (nearest, halves up)
-            while index < target and cap.grab():
-                index += 1
-            ok, frame = cap.read()
-            index += 1
+            later_than = _later_than(t, fps)
+            # any() stops at the first frame that is late enough; the next sample carries on from the frame after it
+            found = any(seconds > later_than for _, seconds in grabbed)
+            ok, frame = cap.retrieve() if found else (False, None)
             if not ok or frame is None:
                 logger.warning("Frame read failed at %.2fs in window %.1f-%.1fs; keeping the %d frames read so far", t, start, end, len(frames))
                 break

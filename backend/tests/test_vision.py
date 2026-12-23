@@ -771,6 +771,7 @@ class _FakeCap:
         if self.reads > self.good:
             return False, None
         return True, np.zeros((48, 64, 3), dtype=np.uint8)
+    def retrieve(self): return self.read()
     def release(self): pass
 
 
