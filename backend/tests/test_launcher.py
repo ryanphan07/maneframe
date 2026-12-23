@@ -644,6 +644,7 @@ def test_ffmpeg_path_and_warmup_message_reach_the_backend(tmp_path, monkeypatch,
 
     monkeypatch.setattr(launcher.time, "sleep", interrupt)
     assert launcher.main() == 0
+    assert envs[1]["PUBLIC_BASE_URL"].startswith("http://127.0.0.1:")
     assert envs[1]["FFMPEG_PATH"] == r"C:\data\tools\ffmpeg\ffmpeg.exe"
     assert "Warming up the language model (the first start after a download can take a few minutes)..." in capsys.readouterr().out
 
@@ -804,7 +805,7 @@ def test_running_json_exists_only_while_the_app_answers(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher.urllib.request, "urlopen", lambda *a, **k: FakeResp(b"", 0, 200, FakeClock(), 0, 1))
     monkeypatch.setattr(launcher.time, "sleep", interrupt)
     assert launcher.main() == 0
-    assert seen == {"stale_at_start": False, "url": f"http://localhost:{launcher.PREFERRED_BACKEND_PORT}"}
+    assert seen == {"stale_at_start": False, "url": f"http://127.0.0.1:{launcher.PREFERRED_BACKEND_PORT}"}
     assert not os.path.exists(launcher.running_path(str(tmp_path)))
     lock = launcher.take_instance_lock(str(tmp_path))  # released on the way out
     assert lock

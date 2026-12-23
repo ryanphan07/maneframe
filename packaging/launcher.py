@@ -834,7 +834,7 @@ def run(data, change_model):
             "UPLOAD_DIR": os.path.join(data, "uploads"),
             "LABELS_DIR": os.path.join(data, "labels"),
             "LLM_BASE_URL": llama_base,
-            "PUBLIC_BASE_URL": f"http://localhost:{backend_port}",
+            "PUBLIC_BASE_URL": f"http://127.0.0.1:{backend_port}",
             "FFMPEG_PATH": ffmpeg,
             "PYTHONDONTWRITEBYTECODE": "1",
         })
@@ -851,7 +851,7 @@ def run(data, change_model):
             if time.time() > deadline:
                 raise Stop(f"The backend did not start in {BACKEND_READY_TIMEOUT} seconds. See {os.path.join(logs, 'backend.log')}")
             time.sleep(1)
-        url = f"http://localhost:{backend_port}"
+        url = f"http://127.0.0.1:{backend_port}"
         write_running(data, url)
         webbrowser.open(url)
         print(f"\nManeframe is running at {url}\nLeave this window open. Close it, or press Ctrl+C, to stop Maneframe.")
