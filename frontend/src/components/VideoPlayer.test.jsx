@@ -60,6 +60,8 @@ describe('commentary playback while the list grows', () => {
     vi.stubGlobal('Audio', class {
       constructor(url) {
         this.url = url;
+        this.volume = 1; // a new Audio element starts at full volume, not muted
+        this.muted = false;
         clips.push(this);
       }
       play() { return Promise.resolve(); }
@@ -109,6 +111,68 @@ describe('commentary playback while the list grows', () => {
     });
     act(() => { clips[0].onended(); });
     expect(video.volume).toBe(expected);
+  });
+
+  const startLine = (values, quips = [quip(1, 'first')]) => {
+    const { container } = render(player({ commentaryQuips: quips }));
+    const video = videoOf(container);
+    setVideo(video, { paused: false, volume: 1, muted: false, ...values });
+    tick(video, 1.5);
+    fireEvent.volumeChange(video); // the event for the ducking itself
+    return video;
+  };
+  const change = (video, values) => {
+    setVideo(video, values);
+    fireEvent.volumeChange(video);
+  };
+
+  it('never raises a quiet video, and plays the line at the same level', () => {
+    const video = startLine({ volume: 0.1 });
+    expect(video.volume).toBe(0.1);
+    expect(clips[0].volume).toBe(0.1);
+    act(() => { clips[0].onended(); });
+    expect(video.volume).toBe(0.1);
+  });
+
+  it('lowers a full-volume video and plays the line at full volume', () => {
+    const video = startLine({ volume: 1 });
+    expect(video.volume).toBe(0.3);
+    expect(clips[0].volume).toBe(1);
+    expect(clips[0].muted).toBe(false);
+  });
+
+  it('mutes and unmutes the line that is playing', () => {
+    const video = startLine({});
+    change(video, { muted: true });
+    expect(clips[0].muted).toBe(true);
+    change(video, { muted: false });
+    expect(clips[0].muted).toBe(false);
+    expect(clips[0].volume).toBe(1);
+    act(() => { clips[0].onended(); });
+    expect(video.volume).toBe(1);
+  });
+
+  it('starts a line muted when the video is already muted', () => {
+    startLine({ muted: true });
+    expect(clips[0].muted).toBe(true);
+  });
+
+  it('applies a slider change to the playing line and keeps it afterwards', () => {
+    const video = startLine({});
+    change(video, { volume: 0.6 });
+    expect(clips[0].volume).toBe(0.6);
+    act(() => { clips[0].onended(); });
+    expect(video.volume).toBe(0.6);
+  });
+
+  it('does not lower the video twice or lose the level across two lines in a row', () => {
+    const video = startLine({ volume: 0.8 }, [quip(1, 'first'), quip(1.2, 'second')]);
+    act(() => { clips[0].onended(); });
+    fireEvent.volumeChange(video);
+    expect(video.volume).toBe(0.3);
+    expect(clips[1].volume).toBe(0.8);
+    act(() => { clips[1].onended(); });
+    expect(video.volume).toBe(0.8);
   });
 
   it('plays a quip once and never replays it after the list refreshes', () => {
