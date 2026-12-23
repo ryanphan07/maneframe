@@ -20,6 +20,8 @@ class UnusableVideo(ValueError):
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".avi"}
 
 Box = Tuple[float, float, float, float]  # (x0, y0, x1, y1) as fractions of the frame
+# A probe seeks over a gap longer than this (x264's default longest keyframe distance) instead of grabbing through it.
+PROBE_SEEK_GAP_FRAMES = 250
 
 
 def sanitize_filename(filename: str) -> str:
@@ -82,20 +84,37 @@ def is_video_corrupt(file_path: str) -> bool:
 
 
 def _probe_frames(cap, duration: float, probe: int):
-    """Yield `probe` frames at evenly spaced times in one forward pass: grab() skips the frames in between
-    without converting them, which is far cheaper than a keyframe seek and decode per sample."""
+    """Yield `probe` frames at evenly spaced times, one at a time, in one forward pass.
+
+    Frames in between are skipped with grab(), which does not convert them. When the next wanted frame is more than
+    PROBE_SEEK_GAP_FRAMES ahead (long videos), it is seeked to instead. A seek turns a frame number into a time with
+    the average frame rate, so on a long clip with an uneven rate those frames are spread by time rather than by frame
+    number, which is enough for a probe. If a read after a seek fails, the pass goes back to frame 0, grabs forward to
+    that frame and never seeks again."""
     fps = cap.get(cv2.CAP_PROP_FPS)
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     if not fps or fps <= 0 or total <= 0:
         return
     targets = sorted({min(total - 1, int(duration * (i + 0.5) / probe * fps)) for i in range(probe)})
     index = 0
+    may_seek = True
     for target in targets:
+        seeked = may_seek and target - index > PROBE_SEEK_GAP_FRAMES
+        if seeked:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, target)
+            index = target
         while index < target:
             if not cap.grab():
                 return
             index += 1
         ok, frame = cap.read()
+        if seeked and (not ok or frame is None):
+            may_seek = False
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            for _ in range(target):
+                if not cap.grab():
+                    return
+            ok, frame = cap.read()
         index += 1
         if not ok or frame is None:
             return
