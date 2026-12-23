@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
     PUBLIC_BASE_URL: str = "http://localhost:8000"
     LABELS_DIR: str = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "labels"))  # kept after jobs expire
+    LABEL_MATCH_SECONDS: float = 2.0  # eval only (scripts/label_timing.py): how far a quip may be from a labeled moment
     UPLOAD_DIR: str = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "uploads"))
 
 

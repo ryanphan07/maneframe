@@ -57,6 +57,7 @@ function App() {
   const [audioAvailable, setAudioAvailable] = useState(true);
   const [readyUntil, setReadyUntil] = useState(null);
   const [skipped, setSkipped] = useState({ ranges: [], total: 0 });
+  const [dropped, setDropped] = useState([]);
   const [videoUrl, setVideoUrl] = useState(null);
   const [processingStatus, setProcessingStatus] = useState('idle');
   const [progress, setProgress] = useState(0);
@@ -127,6 +128,7 @@ function App() {
       setReadyUntil(null);
       setCommentaryQuips(Array.isArray(data.result?.quips) ? data.result.quips : []);
       setAudioAvailable(data.result?.audio_available !== false);
+      setDropped(Array.isArray(data.result?.dropped) ? data.result.dropped : []);
       setSkipped({
         ranges: Array.isArray(data.result?.skipped) ? data.result.skipped : [],
         total: data.result?.total_windows || 0,
@@ -313,6 +315,7 @@ function App() {
     lastPartialFetchRef.current = 0;
     setAudioAvailable(true);
     setSkipped({ ranges: [], total: 0 });
+    setDropped([]);
     setErrorMessage('');
     setStatusMessage('');
     setProgress(0);
@@ -438,6 +441,7 @@ function App() {
               readyUntil={readyUntil}
               audioAvailable={audioAvailable}
               skipped={skipped}
+              dropped={dropped}
               processingStatus={processingStatus}
             />
           </div>

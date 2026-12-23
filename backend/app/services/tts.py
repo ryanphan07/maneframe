@@ -48,6 +48,8 @@ except ImportError:  # pragma: no cover
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 MIN_AUDIO_BYTES = 200
 DURATION_RECHECK_DELAY_SECONDS = 0.2
+BREAKER_FAILED_LINES = 2  # lines in a row that could not reach the online service before it is left alone
+BREAKER_PAUSE_SECONDS = 60.0
 
 
 def measure_duration(path: str) -> Optional[float]:
@@ -78,6 +80,61 @@ def _is_transient(exc: BaseException) -> bool:
         if isinstance(exc, aiohttp.ClientConnectionError):
             return True
     return False
+
+
+def _is_unreachable(exc: BaseException) -> bool:
+    """True when the online service gave no answer: a timeout, a dropped connection or a failed connect.
+    An HTTP answer (403, 5xx) and "no audio received" are answers, so they are not counted."""
+    if isinstance(exc, (asyncio.TimeoutError, ConnectionError)):
+        return True
+    if WebSocketError is not None and isinstance(exc, WebSocketError):
+        return True
+    return aiohttp is not None and isinstance(exc, aiohttp.ClientConnectionError)
+
+
+class _Breaker:
+    """Circuit breaker for the online voice service. The state is the service's, so it is shared by all jobs."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.failed_lines = 0
+        self.paused_until: Optional[float] = None  # None: closed, every line is tried
+
+    def admit(self) -> Optional[str]:
+        """How to treat the next line: "normal", "trial" (one attempt, after a pause) or None (skip it)."""
+        if self.paused_until is None:
+            return "normal"
+        now = time.monotonic()
+        if now < self.paused_until:
+            return None
+        self.paused_until = now + BREAKER_PAUSE_SECONDS  # before the trial runs, so parallel lines skip
+        return "trial"
+
+    def answered(self) -> None:
+        if self.paused_until is not None:
+            logger.info("The voice service answers again; making audio as usual")
+        self.reset()
+
+    def unreachable(self, trial: bool) -> None:
+        self.failed_lines += 1
+        opening = self.paused_until is None and self.failed_lines >= BREAKER_FAILED_LINES
+        if opening:
+            logger.warning(
+                "The voice service could not be reached for %d lines in a row; further lines get no audio, next try in %.0f s",
+                self.failed_lines, BREAKER_PAUSE_SECONDS,
+            )
+        if opening or trial:
+            self.paused_until = time.monotonic() + BREAKER_PAUSE_SECONDS
+
+
+_breaker = _Breaker()
+
+
+def reset_breaker() -> None:
+    """Forget past failures (used by the tests)."""
+    _breaker.reset()
 
 
 def _file_size(path: str) -> Optional[int]:
@@ -292,6 +349,12 @@ async def generate_audio_clip(quip: Dict[str, Any], video_id: Optional[str] = No
         logger.warning("edge-tts is not installed; no audio for t=%.2f", timestamp)
         return None
 
+    online = not piper and not kokoro
+    admitted = _breaker.admit() if online else "normal"
+    if admitted is None:
+        return None
+    trial = admitted == "trial"
+
     audio_dir = os.path.join(settings.UPLOAD_DIR, "audio", video_id)
     os.makedirs(audio_dir, exist_ok=True)
     text_hash = hashlib.sha1(text.encode()).hexdigest()[:8]
@@ -299,12 +362,14 @@ async def generate_audio_clip(quip: Dict[str, Any], video_id: Optional[str] = No
     audio_path = os.path.join(audio_dir, audio_filename)
 
     started = time.monotonic()
-    attempts = 1 + max(0, settings.TTS_RETRIES)
+    attempts = 1 if trial else 1 + max(0, settings.TTS_RETRIES)
     for attempt in range(1, attempts + 1):
         try:
             await _synthesize(text, audio_path)
             if not os.path.exists(audio_path) or os.path.getsize(audio_path) < MIN_AUDIO_BYTES:
                 raise RuntimeError("TTS produced an empty or tiny file")
+            if online:
+                _breaker.answered()
             break
         except Exception as e:
             if attempt < attempts and _is_transient(e):
@@ -314,6 +379,11 @@ async def generate_audio_clip(quip: Dict[str, Any], video_id: Optional[str] = No
                 continue
             _log_failure(e, timestamp, text, audio_path)
             _remove_quietly(audio_path)
+            if online:
+                if _is_unreachable(e):
+                    _breaker.unreachable(trial)
+                else:
+                    _breaker.answered()
             return None
 
     duration = measure_duration(audio_path)

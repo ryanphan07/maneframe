@@ -58,7 +58,7 @@ Browser (React/Vite)                    FastAPI backend                         
 Key design points:
 - Motion-based crop: wide stage shots are cropped once per video to where the bright, moving performers are, so the model sees them at useful resolution.
 - Windowed analysis: one LLM call per 10 s window, passing what the model saw and said in the last two windows to avoid repeats.
-- Server-side scheduling: an audio line never starts before the previous one ends plus 0.3 s. It is shifted up to 2 s later, otherwise dropped. Lines without audio are still shown.
+- Server-side scheduling: an audio line never starts before the previous one ends plus 0.3 s. It is shifted up to 2 s later, otherwise dropped; the finished quip list shows a dropped line as skipped, with the reason. Lines without audio are still shown.
 - Styles and continuity: `hype`, `deadpan` or `broadcast` commentary from a dropdown; each window gets the previous quips and a lion dance glossary. Output is schema-constrained (`LLM_JSON_SCHEMA`).
 - Progressive results: audio is synthesized per window, so the finished part of the commentary plays while the rest is still being analyzed.
 - Phone clips: HEVC, unreadable, rotated, HDR (HLG/PQ) and oversized (long side above `TRANSCODE_MAX_SIDE`, including H.264) uploads are converted to upright SDR H.264 first (at most 1080p and 30 fps, HDR tone-mapped to SDR; a 40 s 4K 120 fps HDR clip converts in about a minute, `docs/BENCHMARKS.md`, session 34). The H.264 size and HDR triggers were tested on tiny generated clips only, not a real 4K H.264 clip.
@@ -184,6 +184,7 @@ Then set `TTS_ENGINE=kokoro` (and `KOKORO_VOICE=af_nicole`, the default voice) i
 | `UPLOAD_DIR` | `backend/uploads` | Uploaded videos, audio and exports |
 | `MAX_SHIFT_SEC` | 2.0 | Largest delay allowed to avoid audio overlap |
 | `LABELS_DIR` | `data/labels` | Where moment labels are stored, one `<sha256 of the video>.json` per clip; git-ignored and kept after jobs expire |
+| `LABEL_MATCH_SECONDS` | 2.0 | Eval only: how far a quip may be from a labeled moment when `eval_commentary.py --labels` scores a run |
 | `FFMPEG_PATH`, `EXPORT_TIMEOUT_SECONDS`, `TRANSCODE_TIMEOUT_SECONDS` | bundled, 1800, 3600 | ffmpeg for mp4 export: empty uses the binary from `imageio-ffmpeg` (installed by requirements.txt); set a path to use your own |
 | `EXPORT_DUCK_DB`, `EXPORT_QUIP_LUFS` | -14, -14 | mp4 export: how far the original audio is lowered under a quip, and the loudness each quip is normalized to |
 | `TRANSCODE_MAX_SIDE`, `TRANSCODE_MAX_FPS` | 1920, 30 | A clip is converted when it is HEVC or unreadable, rotated, HDR (HLG/PQ), or its long side is above `TRANSCODE_MAX_SIDE`; the copy is scaled to at most that long side and frame rate and HDR is tone-mapped to SDR. Frame rate alone does not trigger a conversion |
@@ -194,6 +195,8 @@ Then set `TTS_ENGINE=kokoro` (and `KOKORO_VOICE=af_nicole`, the default voice) i
 The system prompt is `backend/app/prompts/commentary_system.txt` plus `lion_dance_glossary.txt` (marked DRAFT until reviewed), an optional `examples.txt` (added only when it has real examples) and the chosen style from `prompts/styles/*.txt`. Restart the backend after editing. Each window also gets the last two windows' summaries and recent quips as earlier context.
 
 To compare prompts or styles: list clip paths in `eval/clips.txt`, run `python scripts/eval_commentary.py --styles hype,deadpan` from `backend/` with the venv active (LLM step only; needs llama-server), rate the rows in `eval/results/<timestamp>.csv`, then `python scripts/eval_commentary.py --summarize` prints the mean rating per prompt hash and style. For HEVC or HDR phone clips add `--prepared-dir <folder>`, so they are converted as a job would.
+
+To check timing against your own moment labels, download `GET /api/labels.csv` and run `python scripts/eval_commentary.py --labels maneframe_labels.csv --run ../eval/results/<timestamp>.csv` from `backend/` (no model). It reports, per clip and in total, how many labeled moments have a quip within `LABEL_MATCH_SECONDS` (`--label-window` overrides it), how many quips are near no labeled moment, and the median distance. It measures timing only, not humor or grounding, and uses the model's timestamps: a job can still shift or drop a line to fit its audio.
 
 ## Tests
 

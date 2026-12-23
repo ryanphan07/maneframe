@@ -14,6 +14,12 @@ class SkippedRange(BaseModel):
     start: float
     end: float
 
+class DroppedQuip(BaseModel):
+    """A line the scheduler left out, at the time the model gave it."""
+    timestamp: float
+    text: str
+    reason: str
+
 class CommentaryResponse(BaseModel):
     quips: List[CommentaryQuip]
     skipped: List[SkippedRange] = []
@@ -21,6 +27,7 @@ class CommentaryResponse(BaseModel):
     video_url: Optional[str] = None
     audio_available: bool = False
     style: Optional[str] = None
+    dropped: List[DroppedQuip] = []
 
 
 class CommentaryPartial(BaseModel):

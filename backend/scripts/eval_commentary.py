@@ -8,6 +8,9 @@ Pass --prepared-dir <folder> to run the clips through the app's prepare step fir
 Fill in the rating column (any number, e.g. 1-5) by hand, then:
     python scripts/eval_commentary.py --summarize [file.csv ...]
 prints the mean rating per prompt_hash and style over the rated rows (all of eval/results when no file is given).
+    python scripts/eval_commentary.py --labels labels.csv --run file.csv
+compares when a finished run's quips land with the moments labeled in the player (no model; rule and limits in
+scripts/label_timing.py).
 `--arm NAME` makes an arm run (scripts/eval_backends.py): each row also gets arm, backend, model_id, provider,
 quantization and commit, and the stats file gets an "arm" block with one record per call. `--backend local` (default)
 uses the app's LLM server and request as they are (an arm run needs it to serve the 35B Q3 GGUF, or exactly the file
@@ -423,6 +426,9 @@ def main() -> int:
     parser.add_argument("--seed", type=int, help="seed for --rotate-terms (default: random; recorded in stats.json)")
     parser.add_argument("--out-dir", type=Path, default=RESULTS_DIR)
     parser.add_argument("--summarize", nargs="*", type=Path, metavar="CSV", help="print mean rating per prompt_hash and style")
+    parser.add_argument("--labels", type=Path, metavar="CSV", help="score --run against this labels export (GET /api/labels.csv); no model")
+    parser.add_argument("--run", type=Path, metavar="CSV", help="with --labels: the finished run's CSV")
+    parser.add_argument("--label-window", type=float, metavar="SECONDS", help="with --labels: how far a quip may be from a moment (default: LABEL_MATCH_SECONDS)")
     parser.add_argument("--arm", help="arm run: record this arm name, backend, model, provider, quantization and commit on every line")
     parser.add_argument("--backend", choices=eval_backends.BACKENDS, default="local", help="eval only: where the LLM calls go (default: the app's server)")
     parser.add_argument("--base-url", help="eval only: OpenAI-compatible base URL ending in /v1 (overrides the backend's)")
@@ -438,6 +444,19 @@ def main() -> int:
     if args.summarize is not None:
         paths = args.summarize or sorted(args.out_dir.glob("*.csv"))
         print(format_summary(summarize(read_rows(paths))))
+        return 0
+
+    if args.labels is not None or args.run is not None or args.label_window is not None:
+        if args.labels is None or args.run is None:
+            print("Scoring against labels needs both --labels CSV and --run CSV", file=sys.stderr)
+            return 2
+        import label_timing
+
+        try:
+            print(label_timing.report(args.labels, args.run, args.label_window))
+        except label_timing.LabelScoreError as exc:
+            print(exc, file=sys.stderr)
+            return 2
         return 0
 
     clips = args.clip or (parse_clip_list(args.clips.read_text(encoding="utf-8")) if args.clips.exists() else [])

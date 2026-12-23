@@ -314,7 +314,9 @@ def build_filter_graph(
         if has_audio:
             ducks = duck_intervals(spoken)
             enable = "+".join(f"between(t,{_num(a)},{_num(b)})" for a, b in ducks)
-            graph.append(f"[0:a]volume={_num(duck_db)}dB:enable='{enable}'[base]")
+            # padded to the video's length: amix ends with this input (duration=first), and a source track shorter than
+            # the picture would cut off the later quips
+            graph.append(f"[0:a]volume={_num(duck_db)}dB:enable='{enable}',apad=whole_dur={_num(duration)}[base]")
         else:
             graph.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{_num(duration)}[base]")
         labels = ["[base]"]

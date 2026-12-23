@@ -66,7 +66,7 @@ def test_args_mix_delayed_quips_over_ducked_original_audio():
     args = args_for(quips)
     graph = graph_of(quips)
     assert [args[i + 1] for i, a in enumerate(args) if a == "-i"] == ["C:/up/v.mp4", "/audio/a.mp3", "/audio/b.mp3"]
-    assert "[0:a]volume=-14dB:enable='between(t,1.5,3.5)+between(t,10,12)'[base]" in graph
+    assert "[0:a]volume=-14dB:enable='between(t,1.5,3.5)+between(t,10,12)',apad=whole_dur=60[base]" in graph
     assert "[1:a]acompressor=threshold=-24dB:ratio=3:attack=5:release=80,loudnorm=I=-14:TP=-1.5:LRA=7,aresample=48000,adelay=1500:all=1[q1]" in graph
     assert "[2:a]acompressor=threshold=-24dB:ratio=3:attack=5:release=80,loudnorm=I=-14:TP=-1.5:LRA=7,aresample=48000,adelay=10000:all=1[q2]" in graph
     assert "[base][q1][q2]amix=inputs=3:duration=first:normalize=0" in graph
@@ -559,3 +559,36 @@ def test_ffmpeg_path_is_used_without_touching_imageio(monkeypatch, tmp_path):
     import sys
     monkeypatch.setitem(sys.modules, "imageio_ffmpeg", None)  # importing it would raise
     assert export_module.resolve_ffmpeg() == str(exe)
+
+
+@pytest.mark.skipif(not export_module.ffmpeg_available(), reason="no ffmpeg binary available")
+@pytest.mark.anyio
+async def test_real_render_keeps_a_line_that_comes_after_the_source_sound_ends(upload_dir):
+    ffmpeg = export_module.resolve_ffmpeg()
+    job_id = "e" * 32
+    video = upload_dir / "videos" / f"{job_id}_short_sound.mp4"
+    video.parent.mkdir()
+    audio_dir = upload_dir / "audio" / job_id
+    audio_dir.mkdir(parents=True)
+
+    def run(*a):
+        subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *a], check=True)
+
+    run("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10:duration=10", "-f", "lavfi", "-i", "sine=frequency=220:duration=4",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video))  # 10 s of picture, 4 s of sound
+    run("-f", "lavfi", "-i", "sine=frequency=880:duration=2", str(audio_dir / "audio_6.00_ab.mp3"))
+    quips = [{"timestamp": 6.0, "text": "After the music", "audio_url": "http://h/uploads/audio/x/audio_6.00_ab.mp3",
+              "duration_sec": 2.0}]
+    out = await export_module.render_export(job_id, str(video), quips, captions=False)
+
+    rate = 8000
+    pcm = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-i", out, "-map", "0:a", "-ac", "1", "-ar", str(rate),
+                          "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    samples = memoryview(pcm[: len(pcm) // 2 * 2]).cast("h")
+
+    def peak(start, end):
+        return max((abs(v) for v in samples[int(start * rate):int(end * rate)]), default=0)
+
+    assert len(samples) / rate == pytest.approx(10.0, abs=0.15)  # as long as the picture, not the source sound
+    assert peak(6.3, 7.7) > 3000      # the line is heard
+    assert peak(8.5, 9.8) < 200       # silence after it
