@@ -278,3 +278,11 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Alternative considered: keep planning and review in claude.ai; label-gated merges in CI.
 - Why: planning, reviewing and building on one Claude plan ran into its weekly limit, and a different model has different blind spots than the one that wrote the code.
 - Tradeoff: planning and review of this repo use the same model, in separate sessions, so they can share a blind spot. The hook covers the edit tools only; a shell edit is caught later, in CI and at the merge. No footage goes to either role.
+
+## 2026-12-22
+
+### D39. Burst 5 closes: the gate opened, no arm reaches the test run
+- Decision: D35's gate is open (s75_base_r1 hit rate 10 of 51 = 19.6%, not above 65%). No candidate passes the dev +20 check on run 1 (s75_facts_r1 +7.8 points, s75_facts_rule +0.0, s76_video_r1 +2.0), so **no arm goes to s78**, there is no test run, and Burst 5 closes with the dev numbers (BENCHMARKS session 77). The app is unchanged. The 15 test windows stay labeled and unprobed.
+- Alternative considered: taking the best arm (facts as text) to the test windows anyway; tuning the facts, colors or prompt on the dev labels and scoring again.
+- Why: D35 set the +20 check before any label existed, and motion.md d says to close with the numbers if nothing wins; a rule changed after seeing the scores would not be a test.
+- Tradeoff: a small gain from facts as text (+7.8 points, interval -8.6 to +23.8, one more false move) is neither confirmed nor ruled out; one performance and one camera, 51 moving lion-windows.
