@@ -57,7 +57,7 @@ class JobStore:
         task.add_done_callback(lambda _: self._tasks.pop(job_id, None))
 
     def create(self, video_path: str, job_id: Optional[str] = None, style: str = "hype") -> Job:
-        self.purge_expired()
+        """Purges nothing: purging must delete files too, which pipeline.purge_expired_jobs does."""
         if job_id is None:
             job_id = str(uuid.uuid4())
         if job_id in self._jobs:
@@ -166,10 +166,14 @@ class JobStore:
         return {job_id: job.video_path for job_id, job in self._jobs.items()}
 
     def purge_expired(self) -> list[str]:
+        """Forget finished jobs past their TTL and return their ids; the caller deletes their files (use
+        pipeline.purge_expired_jobs). The newest completed job never expires, so a user who comes back later keeps it."""
         now = time.time()
+        completed = [job for job in self._jobs.values() if job.status == "completed"]
+        newest = max(completed, key=lambda job: job.updated_at).job_id if completed else None
         purged = []
         for job_id, job in list(self._jobs.items()):
-            if job.status in TERMINAL and (now - job.updated_at) > settings.JOB_TTL_SECONDS:
+            if job_id != newest and job.status in TERMINAL and (now - job.updated_at) > settings.JOB_TTL_SECONDS:
                 del self._jobs[job_id]
                 self._subscribers.pop(job_id, None)
                 purged.append(job_id)

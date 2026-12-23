@@ -3,6 +3,7 @@
 Runs with the package's own Python (python\\python.exe), standard library only. Layout next to this file:
 python\\ (private Python), backend\\app, frontend\\dist, llama\\llama-server.exe. Data lives outside the package
 (MANEFRAME_DATA_DIR, else %LOCALAPPDATA%\\Maneframe). Ctrl+C, closing the window or a crash stops both servers.
+One copy runs per data folder: a second start opens the running one in the browser, or says it is still starting.
 """
 import ctypes
 import hashlib
@@ -33,7 +34,7 @@ MB = 1024 ** 2
 GB = 1024 ** 3
 RECOMMEND_35B_RAM = 15 * GB   # total RAM at which the 35B is recommended (GPU memory is not used, D13)
 DISK_MARGIN = 2 * GB          # free space required beyond the download itself
-DOWNLOAD_RETRIES = 3
+DOWNLOAD_RETRIES = 3          # failures in a row without any new bytes before a download stops
 SLOW_MIN_RATE = 5 * MB        # a connection averaging less than this over SLOW_WINDOW is dropped and resumed (D16)
 SLOW_WINDOW = 30              # seconds
 SLOW_RECONNECTS = 5           # per file; these do not count against DOWNLOAD_RETRIES
@@ -42,6 +43,8 @@ PREFERRED_LLAMA_PORT = 8080
 PREFERRED_BACKEND_PORT = 8000
 LLAMA_READY_TIMEOUT = 600
 BACKEND_READY_TIMEOUT = 90
+RUNNING_FILE = "running.json"   # in the data folder while the app answers: {"url": ...}
+ERROR_ALREADY_EXISTS = 183
 
 
 class Stop(Exception):
@@ -84,6 +87,83 @@ def http_get(url, timeout=3):
             return r.status, r.read().decode("utf-8", "replace")
     except Exception:
         return None, ""
+
+
+# ---- One running copy per data folder ----
+
+def _kernel32():
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = wintypes.HANDLE
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    return k32
+
+
+def take_instance_lock(data):
+    """A handle to this data folder's named mutex, or None when another launcher holds it. Windows frees the mutex when
+    its process ends, however it ends, so a crash or a closed window never leaves it behind. Global: the same folder is
+    one copy across Windows sessions too."""
+    k32 = _kernel32()
+    name = "Global\\Maneframe-" + hashlib.sha256(data.lower().encode("utf-8")).hexdigest()[:32]
+    handle = k32.CreateMutexW(None, False, name)
+    error = ctypes.get_last_error()
+    if handle and error != ERROR_ALREADY_EXISTS:
+        return handle
+    if handle:  # no handle at all: another account holds it
+        k32.CloseHandle(handle)
+    return None
+
+
+def release_instance_lock(handle):
+    _kernel32().CloseHandle(handle)
+
+
+def running_path(data):
+    return os.path.join(data, RUNNING_FILE)
+
+
+def write_running(data, url):
+    try:
+        tmp = running_path(data) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"url": url}, f)
+        os.replace(tmp, running_path(data))
+    except OSError as e:  # only a second start needs it
+        print(f"Could not write {running_path(data)} ({e}).")
+
+
+def remove_running(data):
+    try:
+        os.remove(running_path(data))
+    except OSError:
+        pass
+
+
+def read_running_url(data):
+    try:
+        with open(running_path(data), encoding="utf-8") as f:
+            url = json.load(f)["url"]
+        return url if isinstance(url, str) and url else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def open_running_copy(data, change_model=False, input_fn=None):
+    """Another launcher holds the data folder: open its app in the browser when it answers, else stop. Nothing is
+    started, downloaded or deleted."""
+    url = read_running_url(data)
+    probe = url.replace("//localhost:", "//127.0.0.1:") if url else None  # the backend listens on 127.0.0.1 only
+    if not probe or http_get(f"{probe}/api/styles")[0] != 200:
+        raise Stop("Maneframe is already starting or downloading in another window.")
+    webbrowser.open(url)
+    print(f"Maneframe is already running at {url}; it is now open in your browser.")
+    if change_model:  # Change model.bat closes its window on success, so wait until this has been read
+        print("To change the model, close the Maneframe window first, then double-click Change model.bat again.")
+        try:
+            (input_fn or input)("Press Enter to close this window.")
+        except (EOFError, KeyboardInterrupt):
+            pass
+    return 0
 
 
 class KillOnClose:
@@ -284,10 +364,12 @@ def disk_problem(entry, models_dir, free, extra=0):
             "Free up space or choose the other model.")
 
 
-def choose_model(models, ram, gpus, models_dir, input_fn=input, out=print, extra=0):
+def choose_model(models, ram, gpus, models_dir, input_fn=input, out=print, extra=0, last=None):
+    """`last` is the entry of a choice whose download did not finish; it is then the Enter default."""
     free = free_disk_bytes(models_dir)
     rec = recommend(ram)
     keys = {m["key"]: m for m in models}
+    default = last["key"] if last else rec
     out("\nManeframe needs a language model. This PC:")
     out(f"  RAM:   {ram / GB:.1f} GB" if ram else "  RAM:   unknown")
     for name, size in gpus or [(None, None)]:
@@ -298,12 +380,15 @@ def choose_model(models, ram, gpus, models_dir, input_fn=input, out=print, extra
         out(f"  [{m['key']}] {m['name']}: download {download_size(m) / GB:.1f} GB: "
             f"model {m['model']['size'] / GB:.1f} GB + vision {m['mmproj']['size'] / GB:.1f} GB")
     out(f"\nRecommended for this PC: {rec} ({keys[rec]['name']}).")
+    if last:
+        out(f"Your last choice, not fully downloaded yet: {default} ({last['name']}).")
+    label = f"{default} (your last choice)" if last else default
     while True:
         try:
-            answer = input_fn(f"Press Enter for {rec}, or type {' or '.join(keys)}: ").strip()
+            answer = input_fn(f"Press Enter for {label}, or type {' or '.join(keys)}: ").strip()
         except EOFError:
             raise Stop("No model was chosen (no keyboard input). Start Maneframe from a console window.")
-        key = answer or rec
+        key = answer or default
         if key not in keys:
             out(f"Please type {' or '.join(keys)}, or just press Enter.")
             continue
@@ -462,15 +547,28 @@ def download_file(url, dest, size, sha256, label=None, retries=DOWNLOAD_RETRIES,
                   out=print, timeout=30, clock=time.time):
     """Downloads url to dest through dest + '.partial' (resumable), checks size and sha256, then renames.
 
-    Network errors are retried `retries` times with growing waits, each retry resuming from the bytes already on disk.
+    Network errors are retried with growing waits, each retry resuming from the bytes already on disk. The count of
+    `retries` starts over whenever the partial file grew, so only failures in a row without progress stop the download.
     A connection that stays under SLOW_MIN_RATE is replaced by a new Range request, SLOW_RECONNECTS times per file (D16).
     A checksum mismatch deletes the file and stops. Ctrl+C leaves the .partial file for the next start.
     """
     label = label or os.path.basename(dest)
     partial = dest + ".partial"
     attempt = 0
+    best = os.path.getsize(partial) if os.path.isfile(partial) else 0  # the most bytes on disk at any failure so far
     reconnects = 0
     reconnected = False
+
+    def progressed():
+        """True when the partial file holds more than at any earlier failure; a server that restarts the file from 0
+        and breaks at the same place again does not count."""
+        nonlocal best
+        now = os.path.getsize(partial) if os.path.isfile(partial) else 0
+        if now <= best:
+            return False
+        best = now
+        return True
+
     while True:
         if os.path.isfile(partial) and os.path.getsize(partial) > size:
             os.remove(partial)
@@ -488,6 +586,8 @@ def download_file(url, dest, size, sha256, label=None, retries=DOWNLOAD_RETRIES,
                 continue
         except (OSError, http.client.HTTPException) as e:
             out("")
+            if progressed():
+                attempt = 0
             if attempt >= retries:
                 raise Stop(f"Download of {label} failed after {retries} retries: {e}\n"
                            "Check the internet connection and start Maneframe again; the download resumes where it stopped.")
@@ -498,6 +598,8 @@ def download_file(url, dest, size, sha256, label=None, retries=DOWNLOAD_RETRIES,
             continue
         if os.path.getsize(partial) == size:
             break
+        if progressed():
+            attempt = 0
         if attempt >= retries:  # the server closed the connection early every time
             raise Stop(f"Download of {label} ended early ({os.path.getsize(partial)} of {size} bytes). Start Maneframe again to resume.")
         attempt += 1
@@ -559,7 +661,11 @@ def select_model(data, change=False, input_fn=input, out=print, extra=0):
     entry = next((m for m in models if m["id"] == cfg.get("model")), None)
     if entry is None or not model_ready(entry, data):
         os.makedirs(os.path.join(data, "models"), exist_ok=True)
-        entry = choose_model(models, total_ram_bytes(), gpu_info(), os.path.join(data, "models"), input_fn, out, extra)
+        entry = choose_model(models, total_ram_bytes(), gpu_info(), os.path.join(data, "models"), input_fn, out, extra,
+                             last=entry)
+        cfg = read_config(data)
+        cfg["model"] = entry["id"]  # before the download, so a stopped one is offered again
+        write_config(data, cfg)
     return ensure_model(entry, data, out)
 
 
@@ -632,11 +738,25 @@ def main():
     if not os.path.isfile(PYTHON) or not os.path.isfile(LLAMA):
         raise Stop("This folder is incomplete (python\\ or llama\\ is missing). Unzip the whole package again.")
     data = data_dir()
+    change_model = "--change-model" in sys.argv[1:]
+    lock = take_instance_lock(data)
+    if lock is None:
+        return open_running_copy(data, change_model)
+    try:
+        remove_running(data)  # left by a copy whose window was closed
+        return run(data, change_model)
+    finally:
+        remove_running(data)
+        release_instance_lock(lock)
+
+
+def run(data, change_model):
+    """The only running copy for this data folder: model, ffmpeg, both servers, then wait."""
     for sub in ("models", "uploads", "labels", "logs"):
         os.makedirs(os.path.join(data, sub), exist_ok=True)
     pin = load_ffmpeg_pin()
     try:
-        model, mmproj = select_model(data, change="--change-model" in sys.argv[1:], extra=ffmpeg_bytes_needed(data, pin))
+        model, mmproj = select_model(data, change=change_model, extra=ffmpeg_bytes_needed(data, pin))
         ffmpeg = ensure_ffmpeg(data, pin)
     except KeyboardInterrupt:
         raise Stop("Stopped. A partly downloaded file is kept; start Maneframe again to continue it.")
@@ -710,6 +830,7 @@ def main():
                 raise Stop(f"The backend did not start in {BACKEND_READY_TIMEOUT} seconds. See {os.path.join(logs, 'backend.log')}")
             time.sleep(1)
         url = f"http://localhost:{backend_port}"
+        write_running(data, url)
         webbrowser.open(url)
         print(f"\nManeframe is running at {url}\nLeave this window open. Close it, or press Ctrl+C, to stop Maneframe.")
         while api.poll() is None and llama.poll() is None:
