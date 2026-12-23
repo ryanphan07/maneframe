@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const E2E_DIR = path.join(ROOT, 'logs', 'e2e');
-export const API_PORT = 8000;
+export const API_PORT = Number(process.env.E2E_PORT || 8000);
+export const PYTHON = process.env.E2E_PYTHON || path.join(ROOT, 'backend', 'venv', 'Scripts', 'python.exe');
 const STATE_FILE = path.join(E2E_DIR, 'llama.pid');
 
 export const readEnvFile = () => {
@@ -81,8 +82,7 @@ export const startBackend = async (extraEnv = {}) => {
   const data = path.join(E2E_DIR, 'data');
   fs.mkdirSync(path.join(data, 'uploads'), { recursive: true });
   const log = fs.openSync(path.join(E2E_DIR, 'backend.log'), 'a');
-  const python = path.join(ROOT, 'backend', 'venv', 'Scripts', 'python.exe');
-  backend = spawn(python, ['-m', 'uvicorn', 'app.main:app', '--port', String(API_PORT)], {
+  backend = spawn(PYTHON, ['-m', 'uvicorn', 'app.main:app', '--port', String(API_PORT)], {
     cwd: path.join(ROOT, 'backend'), stdio: ['ignore', log, log], windowsHide: true,
     env: { ...process.env, ...extraEnv, UPLOAD_DIR: path.join(data, 'uploads'), LABELS_DIR: path.join(data, 'labels') },
   });
