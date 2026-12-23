@@ -6,7 +6,7 @@
 
 ## For STATE / CONVENTIONS
 - STATE, player: volume and mute apply to the spoken lines, including changes made while one plays; a quiet video is never raised.
-- CONVENTIONS Commands: this branch has 46 frontend tests and 869 backend tests (the section says 36 and 776).
+- CONVENTIONS Commands: this branch has 46 frontend tests and 869 backend tests, run on 2026-12-23 (`npm test`; `backend\venv\Scripts\python -m pytest backend/tests -q`). The section's 36 and 776 were measured on 2026-12-19, before later PRs merged. This branch adds 6 frontend tests and no backend tests.
 - qt-player-small-fixes open issue "A listener volume below 0.3 is still raised to 0.3" is fixed.
 
 ## Results
