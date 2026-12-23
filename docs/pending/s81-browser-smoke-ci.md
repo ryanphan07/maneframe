@@ -31,6 +31,7 @@ CI follows an uploaded clip in Chromium to a finished, downloadable mp4, through
 - Break proof: the page changed to read `result.lines` instead of `result.quips`; the first test failed on both tries with a trace each; change undone.
 - `npx playwright test --list` output is identical to main.
 - No app bug found.
+- CI (PR #40, first run): all checks passed; the `browser` job took 1m45s, 4 passed with no retry.
 
 ## Open risks
 - Ports 8099 and 9 are fixed (`frontend/e2e/fake-llm.js`, `frontend/e2e/smoke.check.js`).
