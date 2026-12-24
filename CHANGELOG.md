@@ -7,6 +7,7 @@
 - The newest finished commentary no longer expires while Maneframe is running.
 - The last line is no longer cut off at the end of the video: it moves up to 2 s earlier, or is listed as skipped.
 - When a video has one spoken line and it would run past the end, it now starts early enough to finish.
+- The package's read-me says to close Maneframe before running `Change model.bat`.
 - A clip whose sound is shorter than its picture no longer loses the later lines in the downloaded mp4.
 - Clips with an uneven frame rate (common from phones): the commentary and the 9:16 framing look at the right moments.
 - A voice service that stops answering no longer holds up every line: after two failures in a row, lines get no audio at once for 60 s, then it is tried again.
@@ -15,8 +16,8 @@
 - The player keeps the volume you choose, and volume and mute now apply to the spoken commentary too.
 - Vertical (9:16) exports after the first are faster.
 - Security: other websites can no longer start jobs on, listen to or read data from the app running on your PC. Running from source, to open it from another device set `PUBLIC_BASE_URL` to the address typed there.
-- Security: a web page you visit can no longer use the language model running on your PC: the model's port now asks for a key that the app makes at each start.
-- The package's read-me says to close Maneframe before running `Change model.bat`.
+- Security: a web page you visit can no longer use the language model running on your PC in the downloaded app: the model's port now asks for a key that the app makes at each start. Running from source is unchanged.
+- Release check: `scripts/check_package.py` runs a built zip with the real model and voice service before it is published.
 - When the disk fills up during an upload, a conversion or an export, the app says the disk is full instead of blaming the video or showing an internal error. An upload that does not fit also says how much space is needed.
 - A failed upload no longer clears the finished commentary on screen; the reason appears as a pop-up message.
 - Works on a PC with a system proxy switched on, and video frames are no longer sent to the proxy.
