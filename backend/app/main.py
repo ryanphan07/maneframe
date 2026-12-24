@@ -1,8 +1,12 @@
 import asyncio
 import contextlib
+import errno
 import logging
+import math
+import ntpath
 import os
 import shutil
+import tempfile
 import uuid
 from urllib.parse import quote
 from typing import NamedTuple, Optional
@@ -65,17 +69,56 @@ app.add_middleware(
 UPLOAD_OVERHEAD_BYTES = 1024 * 1024  # multipart framing and the style field on top of the file itself
 
 
+def _volume_id(folder: str) -> int:
+    return os.stat(folder).st_dev
+
+
+def _drive_name(folder: str) -> str:
+    """" on drive C:" for a lettered drive, else nothing: a message never carries a path or a network share."""
+    drive = ntpath.splitdrive(os.path.abspath(folder))[0]
+    return f" on drive {drive.upper()}" if len(drive) == 2 else ""
+
+
+def _space_shortage(declared: int) -> Optional[str]:
+    """The message for an upload of `declared` bytes that does not fit, or None when it fits or cannot be checked.
+    A large upload is written twice: to the temp folder while the request is read, then to VIDEO_DIR."""
+    gib = 1024 ** 3
+    try:
+        temp_dir = tempfile.gettempdir()
+        if _volume_id(temp_dir) == _volume_id(VIDEO_DIR):
+            needs = [(VIDEO_DIR, 2 * declared)]
+        else:
+            needs = [(temp_dir, declared), (VIDEO_DIR, declared)]
+        for folder, needed in needs:
+            free = shutil.disk_usage(folder).free
+            if free < needed:
+                # need rounds up and free rounds down, so the two never read as if the clip would fit
+                return (f"This clip needs {math.ceil(needed * 10 / gib) / 10:.1f} GB free{_drive_name(folder)} "
+                        f"and {math.floor(free * 10 / gib) / 10:.1f} GB is free. Free up some space and try again.")
+    except OSError:
+        logger.warning("Could not read the free disk space; accepting the upload", exc_info=True)
+    return None
+
+
 @app.middleware("http")
 async def reject_oversized_upload(request: Request, call_next):
-    """Refuse a too-large upload from Content-Length before the body is read (FastAPI would otherwise spool the whole file first).
-    validate_upload_metadata stays as the backstop for clients that send no Content-Length."""
+    """Refuse, from Content-Length and before the body is read (FastAPI would otherwise spool the whole file first), a
+    too-large upload (413) or one the disk has no room for (507, after purging expired jobs once).
+    validate_upload_metadata stays as the size backstop for clients that send no Content-Length."""
     if request.method == "POST" and request.url.path == "/api/upload":
         try:
             declared = int(request.headers.get("content-length", ""))
         except ValueError:
             declared = None
-        if declared is not None and declared > settings.MAX_UPLOAD_MB * 1024 * 1024 + UPLOAD_OVERHEAD_BYTES:
-            return JSONResponse(status_code=413, content={"detail": f"File size exceeds the maximum limit of {settings.MAX_UPLOAD_MB}MB."})
+        if declared is not None:
+            if declared > settings.MAX_UPLOAD_MB * 1024 * 1024 + UPLOAD_OVERHEAD_BYTES:
+                return JSONResponse(status_code=413, content={"detail": f"File size exceeds the maximum limit of {settings.MAX_UPLOAD_MB}MB."})
+            if _space_shortage(declared):
+                purge_expired_jobs()  # expired clips may free enough
+                shortage = _space_shortage(declared)
+                if shortage:
+                    logger.warning("Upload refused: %s", shortage)
+                    return JSONResponse(status_code=507, content={"detail": shortage})
     return await call_next(request)
 
 
@@ -133,7 +176,13 @@ async def upload_video(background_tasks: BackgroundTasks, file: UploadFile = Fil
             with open(video_path, "wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
 
-        await asyncio.to_thread(_save)
+        try:
+            await asyncio.to_thread(_save)
+        except OSError as e:
+            if e.errno != errno.ENOSPC:
+                raise
+            logger.exception("The disk filled up while saving an upload")
+            raise HTTPException(status_code=507, detail="The disk filled up while the clip was being saved. Free up some space and try again.")
         if job_store.has_active():  # another upload finished saving first
             raise HTTPException(status_code=409, detail=BUSY_DETAIL)
         job_store.create(video_path, job_id=job_id, style=style, filename=safe_name)
