@@ -7,7 +7,7 @@ import shutil
 from typing import NamedTuple, Optional
 
 from app.config import settings
-from app.services.export import ExportError, forget_job_locks
+from app.services.export import DiskFullError, ExportError, forget_job_locks
 from app.services.commentary import process_video_commentary
 from app.services.llm import DEFAULT_STYLE, LLMOutputError
 from app.services.jobs import job_store
@@ -138,6 +138,8 @@ async def prepare_video(video_path: str, progress_cb) -> PreparedVideo:
     try:
         readable = not await asyncio.to_thread(is_video_corrupt, video_path)
         converted = await normalize_video(video_path, readable, conversion_progress)
+    except DiskFullError as e:  # not the clip's fault, so say what is
+        raise VideoRejected(str(e))
     except ExportError:
         raise VideoRejected("The uploaded video could not be converted to a readable format.")
     if await asyncio.to_thread(is_video_corrupt, video_path):

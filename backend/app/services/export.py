@@ -2,6 +2,7 @@
 scheduled timestamps, and optionally the quip text burned in as captions."""
 
 import asyncio
+import errno
 import logging
 import math
 import os
@@ -31,6 +32,7 @@ ASPECTS = ("original", "9:16")
 VERTICAL_RATIO = 9 / 16
 VERTICAL_MAX_HEIGHT = 1920
 END_TOLERANCE_SEC = 0.5  # an end this far past the measured duration is player rounding, not a range outside the clip
+FFMPEG_DISK_FULL = "No space left on device"  # ffmpeg's wording; a change there only brings back the general message
 
 
 class ExportError(Exception):
@@ -39,6 +41,25 @@ class ExportError(Exception):
     def __init__(self, message: str, status_code: int = 500):
         super().__init__(message)
         self.status_code = status_code
+
+
+class DiskFullError(ExportError):
+    """Writing a video into `folder` failed because its disk is full."""
+
+    def __init__(self, folder: str):
+        super().__init__(disk_full_message(folder), 507)
+
+
+def is_disk_full(exc: BaseException) -> bool:
+    """The launcher's rule, copied: the launcher is a separate program that runs without the backend."""
+    return getattr(exc, "errno", None) == errno.ENOSPC or getattr(exc, "winerror", None) in (39, 112)
+
+
+def disk_full_message(folder: str) -> str:
+    """Names the drive of `folder` and nothing else of the path."""
+    drive = os.path.splitdrive(os.path.abspath(folder))[0]
+    what = f"Drive {drive.upper()} is full" if re.fullmatch(r"[A-Za-z]:", drive) else "The disk is full"
+    return f"{what}. Free up some space and try again."
 
 
 @dataclass
@@ -496,13 +517,13 @@ async def render_export(
         ffmpeg = resolve_ffmpeg()
         items = select_trim_quips(export_quips(job_id, quips), start, end)
         folder = export_dir(job_id)
-        os.makedirs(folder, exist_ok=True)
         # every file of a render carries the variant, so two exports of one job never write over each other's
         variant = os.path.basename(final)[: -len(".mp4")]
         partial = variant + ".partial.mp4"
         graph_file = f"filter_graph_{variant}.txt"
         length = (end if end is not None else duration) - (start or 0.0)
         try:
+            os.makedirs(folder, exist_ok=True)
             has_audio = await _has_audio_stream(ffmpeg, video_path, folder)
             vertical, pan_x, fit, zone_for = None, None, False, None
             out_w, out_h = width, height
@@ -532,13 +553,18 @@ async def render_export(
                 raise ExportError("ffmpeg could not be started.")
             if code != 0 or not os.path.isfile(os.path.join(folder, partial)):
                 logger.error("ffmpeg exited with %s for job %s: %s", code, job_id, stderr[-STDERR_TAIL:])
+                if code != 0 and FFMPEG_DISK_FULL in stderr:
+                    raise DiskFullError(folder)
                 raise ExportError("Rendering the video failed.")
             os.replace(os.path.join(folder, partial), final)
-        except BaseException:
+        except BaseException as exc:
             try:
                 os.remove(os.path.join(folder, partial))
             except OSError:
                 pass
+            if isinstance(exc, OSError) and is_disk_full(exc):
+                logger.error("The disk is full while exporting job %s: %s", job_id, exc)
+                raise DiskFullError(folder) from exc
             raise
         return final
 
