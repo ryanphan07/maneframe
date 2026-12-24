@@ -3,8 +3,10 @@ import logging
 import math
 import os
 import re
+import threading
+from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -186,15 +188,19 @@ def _span(profile, keep=0.2, smooth=7, gap=10):
     return best[0], best[1] + 1
 
 
-def motion_box(cap, duration, probe=30, probe_w=320, thresh=30, min_hits=3, min_brightness=50) -> Optional[Box]:
+def motion_box(cap, duration, probe=30, probe_w=320, thresh=30, min_hits=3, min_brightness=50,
+               on_frame: Optional[Callable[[np.ndarray], None]] = None) -> Optional[Box]:
     """Return (x0, y0, x1, y1) as fractions of the frame covering where the bright, moving subjects are.
 
     Motion is counted only where the scene is lit (dark audience areas full of tiny phone lights and
     sensor noise are ignored), and speckle is removed with a morphological opening. Returns None when
     there is too little motion or the box would cover more than 80% of the frame.
+    `on_frame` is called with every probe frame, so a caller can use the same pass.
     """
     grays = []
     for frame in _probe_frames(cap, duration, probe):
+        if on_frame:
+            on_frame(frame)
         h, w = frame.shape[:2]
         small = cv2.resize(frame, (probe_w, max(1, int(h * probe_w / w))), interpolation=cv2.INTER_AREA)
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
@@ -232,15 +238,57 @@ def motion_box(cap, duration, probe=30, probe_w=320, thresh=30, min_hits=3, min_
 
 TRACK_FPS = 4  # frames per second looked at while tracking
 TRACK_W = 240  # tracking works on frames this wide
+TRACK_PROBE = 30  # frames spread over the whole video that the tracking background is made of
+TRACK_MIN_BRIGHTNESS = 50  # a pixel that is never brighter than this is unlit and its motion is ignored
+MAX_BACKGROUNDS = 4  # videos whose tracking background is remembered, least recently used dropped first
+
+Background = Tuple[np.ndarray, np.ndarray]  # (median gray, lit mask) at tracking size
+_backgrounds: "OrderedDict[tuple, Background]" = OrderedDict()
+_backgrounds_lock = threading.Lock()  # jobs and exports run in worker threads
+
+
+def small_gray(frame: np.ndarray) -> np.ndarray:
+    """The frame as motion_track compares it: TRACK_W wide, gray, blurred."""
+    h, w = frame.shape[:2]
+    small = cv2.resize(frame, (TRACK_W, max(1, int(h * TRACK_W / w))), interpolation=cv2.INTER_AREA)
+    return cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
+
+
+def _background_key(video_path: str, duration: float) -> tuple:
+    """Changes when the file at the path is replaced or rewritten."""
+    stat = os.stat(video_path)
+    return os.path.abspath(video_path), stat.st_size, stat.st_mtime_ns, duration
+
+
+def _build_background(grays: List[np.ndarray], min_brightness=TRACK_MIN_BRIGHTNESS) -> Background:
+    stack = np.stack(grays)
+    return np.median(stack, axis=0), stack.max(axis=0) > min_brightness
+
+
+def _store_background(key: tuple, background: Background) -> None:
+    with _backgrounds_lock:
+        _backgrounds[key] = background
+        _backgrounds.move_to_end(key)
+        while len(_backgrounds) > MAX_BACKGROUNDS:
+            _backgrounds.popitem(last=False)
+
+
+def _stored_background(key: tuple) -> Optional[Background]:
+    with _backgrounds_lock:
+        found = _backgrounds.get(key)
+        if found is not None:
+            _backgrounds.move_to_end(key)
+        return found
 
 
 def motion_track(
     video_path: str, duration: float, start: float = 0.0, end: Optional[float] = None, seg_sec: float = 1.5,
-    thresh=30, min_hits=2, min_brightness=50,
+    thresh=30, min_hits=2, min_brightness=TRACK_MIN_BRIGHTNESS,
 ) -> List[Optional[Box]]:
     """One motion box per `seg_sec` segment (None where a segment shows too little motion), as fractions of the frame
     like motion_box, but covering the whole spread of the moving subjects (two lions at opposite sides give a wide box,
-    not just the larger one) and with no padding. The background is the median of an even probe of the video; each
+    not just the larger one) and with no padding. The background is the median of an even probe of the video, kept
+    in memory for the next call on the same file (compute_crop_box fills it too); each
     segment is then compared with it, streaming the frames, so memory does not grow with the length of the clip.
     Only [start, end) is tracked (default: all of it); segment i covers [start + i * seg_sec, start + (i + 1) * seg_sec)."""
     end = duration if end is None else min(end, duration)
@@ -249,19 +297,22 @@ def motion_track(
         if not cap.isOpened():
             raise ValueError("Error opening video file")
 
-        def small_gray(frame):
-            h, w = frame.shape[:2]
-            small = cv2.resize(frame, (TRACK_W, max(1, int(h * TRACK_W / w))), interpolation=cv2.INTER_AREA)
-            return cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
-
-        probe = [small_gray(f) for f in _probe_frames(cap, duration, 30)]
+        # the stored lit mask was made with the default brightness, so another value reads the frames itself
+        reusable = min_brightness == TRACK_MIN_BRIGHTNESS
+        key = _background_key(video_path, duration)
+        stored = _stored_background(key) if reusable else None
+        if stored is None:
+            probe = [small_gray(f) for f in _probe_frames(cap, duration, TRACK_PROBE)]
+            if len(probe) >= 4:
+                stored = _build_background(probe, min_brightness)
+                if reusable:
+                    _store_background(key, stored)
         fps = cap.get(cv2.CAP_PROP_FPS)
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         count = max(1, math.ceil((end - start) / seg_sec - 1e-9))
-        if len(probe) < 4 or not fps or fps <= 0 or total <= 0:
+        if stored is None or not fps or fps <= 0 or total <= 0:
             return [None] * count
-        background = np.median(np.stack(probe), axis=0)
-        lit = np.stack(probe).max(axis=0) > min_brightness
+        background, lit = stored
         step = max(1, int(round(fps / TRACK_FPS)))
         hits = np.zeros(background.shape, np.int32)
         boxes: List[Optional[Box]] = []
@@ -308,7 +359,12 @@ def compute_crop_box(video_path: str, duration: float) -> Optional[Box]:
     try:
         if not cap.isOpened():
             raise ValueError("Error opening video file")
-        box = motion_box(cap, duration)
+        # always read: the box must not depend on what ran before. The same frames give motion_track its background.
+        key = _background_key(video_path, duration)
+        grays: List[np.ndarray] = []
+        box = motion_box(cap, duration, probe=TRACK_PROBE, on_frame=lambda f: grays.append(small_gray(f)))
+        if len(grays) >= 4:
+            _store_background(key, _build_background(grays))
     finally:
         cap.release()
     if box:
