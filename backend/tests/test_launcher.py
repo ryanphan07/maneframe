@@ -637,7 +637,7 @@ def test_ffmpeg_path_and_warmup_message_reach_the_backend(tmp_path, monkeypatch,
     monkeypatch.setattr(launcher.KillOnClose, "add", lambda self, p: None)
     monkeypatch.setattr(launcher.subprocess, "Popen", Proc)
     monkeypatch.setattr(launcher.webbrowser, "open", lambda u: None)
-    monkeypatch.setattr(launcher.urllib.request, "urlopen", lambda *a, **k: FakeResp(b"", 0, 200, FakeClock(), 0, 1))
+    monkeypatch.setattr(launcher, "open_local", lambda *a, **k: FakeResp(b"", 0, 200, FakeClock(), 0, 1))
 
     def interrupt(_):
         raise KeyboardInterrupt
@@ -802,7 +802,7 @@ def test_running_json_exists_only_while_the_app_answers(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher.KillOnClose, "add", lambda self, p: None)
     monkeypatch.setattr(launcher.subprocess, "Popen", Proc)
     monkeypatch.setattr(launcher.webbrowser, "open", lambda u: None)
-    monkeypatch.setattr(launcher.urllib.request, "urlopen", lambda *a, **k: FakeResp(b"", 0, 200, FakeClock(), 0, 1))
+    monkeypatch.setattr(launcher, "open_local", lambda *a, **k: FakeResp(b"", 0, 200, FakeClock(), 0, 1))
     monkeypatch.setattr(launcher.time, "sleep", interrupt)
     assert launcher.main() == 0
     assert seen == {"stale_at_start": False, "url": f"http://127.0.0.1:{launcher.PREFERRED_BACKEND_PORT}"}
