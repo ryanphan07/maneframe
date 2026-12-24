@@ -11,7 +11,7 @@
 
 ## For CONVENTIONS
 - Commands: `backend\venv\Scripts\python scripts\check_package.py <zip> --models C:\AI\models [--clip <file>]` (default clip `docs/demo.mp4`), about 5 minutes.
-- Test counts on this branch: 982 backend passed, 52 frontend passed. CONVENTIONS on main says 952 and 48.
+- Test counts on this branch: 982 backend passed, 52 frontend passed, the same as CONVENTIONS on main after PR #54.
 
 ## Manual checks: what the script now covers
 - MC-20: from step 5, the packaged app starts, prints its address and completes a clip with audio. Still for a person: steps 1 to 3 (upload refusal in the browser), double-clicking, the browser opening, Windows security prompts, hearing the audio.
@@ -23,5 +23,5 @@ Check on the built zip (`v0.3.1-146-ge505b92`, 116.9 MB, built in 179 s): 6 PASS
 
 ## Open
 - The zip the owner tags and builds is a new build; run the check on it again.
-- PR #54 adds six of these changes to CHANGELOG.md under "Unreleased". On conflict keep the v0.4.0 list and drop its six lines.
+- PR #54 merged during this session and main was then merged into this branch (dc08102, not by this session), which left six changes listed twice under v0.4.0; the six repeats were removed.
 - `packaging/Read me first.txt` still says to double-click Change model.bat without saying to close Maneframe first; the launcher says so itself.

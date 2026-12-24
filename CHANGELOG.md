@@ -14,15 +14,9 @@
 - The player keeps the volume you choose, and volume and mute now apply to the spoken commentary too.
 - Vertical (9:16) exports after the first are faster.
 - Security: other websites can no longer start jobs on, listen to or read data from the app running on your PC. Running from source, to open it from another device set `PUBLIC_BASE_URL` to the address typed there.
-- When the disk fills up during an upload, a conversion or an export, the app says the disk is full instead of blaming the video or showing an internal error.
+- When the disk fills up during an upload, a conversion or an export, the app says the disk is full instead of blaming the video or showing an internal error. An upload that does not fit also says how much space is needed.
 - A failed upload no longer clears the finished commentary on screen; the reason appears as a pop-up message.
 - Works on a PC with a system proxy switched on, and video frames are no longer sent to the proxy.
-- Security: other websites can no longer start jobs on, listen to or read data from the app running on your PC.
-- Fixed: Maneframe now works on a PC with a system proxy switched on, and video frames are no longer sent to the proxy.
-- Uploading a clip that does not fit on the disk now says how much space is needed, instead of an internal server error.
-- When the disk fills up while a clip is converted or an mp4 is rendered, the app now says the disk is full instead of blaming the video.
-- Fixed: a failed upload no longer clears the finished commentary on screen; the reason appears as a toast.
-- Faster: vertical (9:16) exports no longer re-read frames from the whole video each time.
 - Choosing a `.mkv`, `.webm` or other unsupported file is refused in the browser before the finished commentary is cleared, and a "busy" (409) upload answer keeps the finished job on the page.
 - A very long file name no longer breaks the upload on Windows: the stored name is cut to 80 characters.
 - A video being read when its job expires is deleted on a later cleanup pass instead of at the next start.
