@@ -530,3 +530,63 @@ def test_window_note_rows_are_ignored_by_scoring():
     labels = labels_for(w, {}) + [{"wid": "d01", "set": "dev", "lion": mp.WINDOW_NOTE, "main": "", "second": "", "named": "", "note": "drummers move"}]
     assert mp.missing_labels(w, labels, "dev") == []
     assert mp.score(w, labels, probe_rows(w, {}), "dev")["not_moving"] == 3
+
+
+# --- constant answer ---
+
+def test_constant_answer_is_the_most_common_move_and_counts_moving_like_score():
+    w = make_windows(dev=3, test=0)
+    labels = labels_for(w, {("d01", "blue"): "bow", ("d01", "yellow"): "bow", ("d02", "blue"): "rise",
+                            ("d02", "yellow"): mp.OFF, ("d02", "pink"): mp.EMPTY})  # the rest are still
+    assert mp.constant_answer(w, labels, "dev") == ("bow", 2, 3)
+    assert mp.constant_answer(w, labels, "dev")[2] == mp.score(w, labels, probe_rows(w, {}), "dev")["moving"]
+
+
+def test_constant_answer_tie_goes_to_the_first_in_moves():
+    w = make_windows(dev=2, test=0)
+    labels = labels_for(w, {("d01", "blue"): "other", ("d01", "yellow"): "drop", ("d02", "blue"): "other",
+                            ("d02", "yellow"): "drop"})
+    assert mp.MOVES.index("drop") < mp.MOVES.index("other")
+    assert mp.constant_answer(w, labels, "dev") == ("drop", 2, 4)
+
+
+def test_constant_answer_ignores_the_other_set():
+    w = make_windows(dev=1, test=2)
+    labels = labels_for(w, {("d01", "blue"): "rise"}) + labels_for(
+        w, {(wid, lion): "bow" for wid in ("t01", "t02") for lion in mp.LIONS}, "test")
+    assert mp.constant_answer(w, labels, "dev") == ("rise", 1, 1)
+    assert mp.constant_answer(w, labels, "test") == ("bow", 6, 6)
+
+
+def test_constant_answer_with_no_moving_lion_windows(tmp_path):
+    w = make_windows(dev=2, test=0)
+    labels = labels_for(w, {("d01", "blue"): mp.EMPTY, ("d01", "yellow"): mp.OFF})
+    assert mp.constant_answer(w, labels, "dev") == (None, 0, 0)
+    write_scoring_folder(tmp_path, w, labels, {"base": ("dev", probe_rows(w, {}))})
+    assert mp.main(["--out", str(tmp_path), "score", "--run", "base"]) == 0
+    text = (tmp_path / "runs" / "base" / "score.md").read_text(encoding="utf-8")
+    assert "- constant answer: no moving lion-windows, so there is none" in text
+
+
+@pytest.mark.parametrize("set_name", ["dev", "test"])
+def test_report_puts_the_constant_answer_under_the_table_and_leaves_the_checks_alone(tmp_path, set_name):
+    w = make_windows(dev=10, test=0) if set_name == "dev" else make_windows(dev=0, test=10)
+    wids = [r["wid"] for r in w]
+    mains = {(wid, "blue"): "rise" if i < 4 else "bow" for i, wid in enumerate(wids)}  # 4 rise, 6 bow
+    labels = labels_for(w, mains, set_name)
+    base = probe_rows(w, {(wid, "blue"): "rise" for wid in wids[:2]}, set_name)
+    cand = probe_rows(w, {(wid, "blue"): "rise" for wid in wids[:4]}, set_name)
+    write_scoring_folder(tmp_path, w, labels, {"base": (set_name, base), "cand": (set_name, cand)})
+    assert mp.main(["--out", str(tmp_path), "score", "--run", "cand", "--against", "base"]) == 0
+    lines = (tmp_path / "runs" / "cand" / "score_vs_base.md").read_text(encoding="utf-8").splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith("| base |"))
+    assert lines[at + 1] == ""
+    assert lines[at + 2].startswith('- constant answer (always "bow", picked with the labels in view: a reference point, '
+                                    "not a usable method): 6 of 10 = 60.0% (Wilson 95% ")
+    gate = "go on" if set_name == "dev" else "applies to the dev set only"
+    assert f"- dev gate (D35, baseline run 1 above 65% stops the burst), read on base: {gate}" in lines
+    if set_name == "dev":
+        assert "- dev +20 check (reaches the test run): yes" in lines
+    else:
+        assert ("- Rule M (run 1 decides; run 2 must point the same way): no win: "
+                "the Newcombe interval of the difference does not lie above 0") in lines
