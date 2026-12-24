@@ -11,7 +11,7 @@ from typing import Awaitable, Callable, Optional, Tuple
 
 from app.config import settings
 from app.services import export as export_service
-from app.services.export import ExportError
+from app.services.export import DiskFullError, ExportError
 
 logger = logging.getLogger("maneframe.transcode")
 
@@ -115,7 +115,8 @@ async def normalize_video(video_path: str, opencv_can_read: bool, on_progress: O
 
     `on_progress(percent or None)` is awaited while ffmpeg is making progress. The whole conversion is limited by
     TRANSCODE_TIMEOUT_SECONDS. Does nothing when no ffmpeg is available (the caller's own readability check then
-    decides). Raises ExportError when the transcode fails, so the caller can report that the clip cannot be read."""
+    decides). Raises ExportError when the transcode fails, so the caller can report that the clip cannot be read, and its
+    subclass DiskFullError when it failed for lack of disk space."""
     try:
         ffmpeg = export_service.resolve_ffmpeg()
     except ExportError:
@@ -152,6 +153,8 @@ async def normalize_video(video_path: str, opencv_can_read: bool, on_progress: O
             raise ExportError("The video conversion took too long.")
         if code != 0 or not os.path.isfile(os.path.join(folder, partial)):
             logger.error("ffmpeg transcode exited with %s: %s", code, stderr[-export_service.STDERR_TAIL:])
+            if code != 0 and export_service.FFMPEG_DISK_FULL in stderr:
+                raise DiskFullError(folder)
             raise ExportError("The video could not be converted.")
         os.replace(os.path.join(folder, partial), video_path)
     finally:
