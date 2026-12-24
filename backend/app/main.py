@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
+from app.local_only import LocalOnlyMiddleware
 from app.services.export import ExportError, check_options, render_export
 from app.services import labels as label_service
 from app.services import llm as llm_service
@@ -76,6 +77,9 @@ async def reject_oversized_upload(request: Request, call_next):
         if declared is not None and declared > settings.MAX_UPLOAD_MB * 1024 * 1024 + UPLOAD_OVERHEAD_BYTES:
             return JSONResponse(status_code=413, content={"detail": f"File size exceeds the maximum limit of {settings.MAX_UPLOAD_MB}MB."})
     return await call_next(request)
+
+
+app.add_middleware(LocalOnlyMiddleware)  # added last so it runs first
 
 
 VIDEO_DIR = os.path.join(settings.UPLOAD_DIR, "videos")

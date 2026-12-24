@@ -40,3 +40,11 @@ def isolated_data_dirs(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(main_module, "VIDEO_DIR", str(uploads / "videos"))
     monkeypatch.setattr(main_module, "AUDIO_DIR", str(uploads / "audio"))
     yield
+
+
+@pytest.fixture(autouse=True)
+def test_client_host(monkeypatch):
+    """The test client calls itself "testserver"; allow that name in tests only. The app refuses it."""
+    from app import local_only
+
+    monkeypatch.setattr(local_only, "LOCAL_HOSTS", local_only.LOCAL_HOSTS | {"testserver"})
