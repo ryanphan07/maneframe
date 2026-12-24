@@ -15,8 +15,7 @@ Parked (pick up from here):
 - A real 4K H.264 clip through the conversion path (Phase 2, "H.264 size and HDR").
 - HEVC fallback player in a real browser (MC-4).
 - The 5 s polling fallback in a browser (the WebSocket-drop spec passes; a manual browser look is not done).
-- Launcher stdout buffering when redirected (`packaging/launcher.py`).
-- Open manual checks: MC-2, MC-3, MC-4, MC-6 (`docs/MANUAL_CHECKS.md`).
+- Open manual checks: MC-2, MC-3, MC-4, MC-6, MC-20 to MC-25 (`docs/MANUAL_CHECKS.md`).
 
 ## Phase 4: measurement, then perception (started 2026-11-29)
 Numbered bursts, each ending in reviewed PRs. Cloud compute for evals and training only (D21). Only measured numbers.
@@ -48,7 +47,7 @@ The goal is a better product for real users: lion dance teams turning performanc
 - Humor arm s (session 39, eval only): slang and pop-culture voice, `backend/scripts/eval_arms/s_slang.txt`. Grounding 68% against 53% on a 30-line drift sample (`docs/research/grounding.md`); the owner humor sheet `logs/grounding/owner_humor/pool_s39/` is superseded by the single pool_s40 sheet (see arm s2). Fixed rule: arm s replaces `hype.txt` only if the owner mean on its lines is at least 0.7 above the anchors in the same sheet and grounding is no more than 10 points below the drift sample. Session 54 verdict: owner mean 1.88 against anchors 2.10, not a winner; `hype.txt` unchanged.
 - Humor arm s2 (session 40, eval only): arm s with a rotating per-window option list (`--rotate-terms backend/scripts/eval_arms/s_terms.txt`, rules `s2_slang.txt`): references in 38% of lines (arm s 1%), slang repeats about 5x fewer, grounded 55% against 50% on the drift sample. The owner rates ONE sheet, `logs/grounding/owner_humor/pool_s40/` (25 arm s, 25 s2, 10 anchors; replaces pool_s39). Rules are in `docs/research/grounding.md` (session 40); Session 54 verdict: owner mean 2.36 against anchors 2.10 (needed 2.80), not a winner; `hype.txt` unchanged and the rotation stays eval-only. The pool_s38 sheet is rated.
 
-- Labeling tool (done, session 25): moment labels in the player, stored by video hash in `data/labels/`, CSV download. Session 27: `GET /api/labels.csv` exports all labeled videos without a live job; label files keep the filename and duration. Follow-up: use the labels as eval ground truth in `scripts/eval_commentary.py`.
+- Labeling tool (done, session 25): moment labels in the player, stored by video hash in `data/labels/`, CSV download. Session 27: `GET /api/labels.csv` exports all labeled videos without a live job; label files keep the filename and duration. Follow-up, use the labels as eval ground truth in `scripts/eval_commentary.py`: done for timing (D41, D51), untested on a real labels export. Using labels for anything beyond timing (which move, quality, notes) is not done.
 
 ## Phase 2: speed and robustness
 - 9B vs 35B-A3B throughput table (`FRAME_WIDTH` 640, `FRAMES_PER_WINDOW` 4, `WINDOW_SECONDS` 20, optionally `llama-server -np 2`).
@@ -59,7 +58,7 @@ The goal is a better product for real users: lion dance teams turning performanc
 - Phone clips (done, session 23; session 34: a real 4K 120 fps HDR iPhone cut ran end to end, conversion capped at 1080p/30 fps and tone-mapped, 25+ min down to about 1 min): HEVC, other codecs OpenCV may not decode and clips with rotation metadata are transcoded to upright H.264 (session 27: as the job's first step, not in the upload request). Session 34 ran a real HEVC phone cut end to end; that is the only real phone clip so far. The player falls back to `GET /api/jobs/{id}/video` when the browser cannot decode the local file (session 27); untested with a real HEVC clip in a browser.
 - Export hardening (done, session 23): filter graph via `-filter_complex_script`, quip inputs as relative paths (300 quips tested), and the browser no longer buffers the mp4 (`POST /api/jobs/{id}/export` renders, then the download is a plain link).
 - Hardening and tests (done, session 29): transcode progress and timeout, frame-sampling edge cases, Vitest frontend tests, progressive results run live.
-- Smaller items: show dropped quips as skipped; keep the volume setting while a clip ducks the video; offline TTS (done in session 32 as `TTS_ENGINE=piper`; D3; session 39 added `TTS_ENGINE=kokoro` with af_nicole; model files in the git-ignored `models/kokoro/`, setup in the README).
+- Smaller items: show dropped quips as skipped (done, D40); keep the volume setting while a clip ducks the video (done); offline TTS (done in session 32 as `TTS_ENGINE=piper`; D3; session 39 added `TTS_ENGINE=kokoro` with af_nicole; model files in the git-ignored `models/kokoro/`, setup in the README).
 
 - Large uploads (`docs/research/large_uploads.md`): a 5 min iPhone 4K clip is 6 GB. Option 1 done and tested: a Content-Length above MAX_UPLOAD_MB plus 1 MiB is a 413 before the body is read, and the client checks the file against `max_upload_mb` from `/api/styles` first. Option 3 (streaming upload with a higher cap) is open and needs owner sign-off because it changes the upload route.
 - H.264 size and HDR (done, session 43): an H.264 upload whose long side is above `TRANSCODE_MAX_SIDE` or that is HLG/PQ HDR goes through the same conversion; frame rate alone is no trigger. Tested on tiny generated clips (over max side, HLG, 1080p30 untouched); not run on a real 4K H.264 clip.

@@ -505,3 +505,42 @@ Against s75_base_r1 (`--against s75_base_r1`):
 - **Dev +20 check: no arm reaches the test run** (D39). The check is on run 1; run 2 is reported and agrees.
 - Named moves on the dev set (owner labels, lion-window counts, as printed): super snaps 6, 3 blinks 3, heartbeats 3, 7-star 6, head set 6, sleeping lion 3, waking lion 6, other (see note) 12.
 - Sources: `logs/motion/labels.csv`, `logs/motion/runs/s75_*` and `s76_*` (`score_vs_s75_base_r1.md`; the baseline's own row in `s75_base_r1/score.md`), git-ignored.
+
+## 2026-12-22 (session 78: export audio with a short source sound track)
+
+A real 10 s clip with 4 s of sound exported 4.02 s of audio before the export change (4.017125 s, `pytest backend/tests/test_export.py -k after_the_source_sound`), and 10 s with the line audible after it. Audibility was not checked by ear.
+
+## 2026-12-23 (session 80: real frame times; laptop, OpenCV 5.0.0)
+
+Generated 20 s clips, two 10 s windows, 6 frames each. Error is the time read from the frame's brightness against its label; the constant-rate row shows the reading's own error (0.137 s).
+
+| clip | frames before | worst error before | frames after | worst error after |
+|---|---|---|---|---|
+| 30 to 15 fps at 10 s | 10 of 12 | 2.842 s | 12 of 12 | 0.137 s |
+| 30 to 10 fps at 10 s | 9 of 12 | 4.072 s | 12 of 12 | 0.120 s |
+| 15 to 30 fps at 10 s | 12 of 12 | 3.096 s | 12 of 12 | 0.137 s |
+| constant 30 fps | 12 of 12 | 0.137 s | 12 of 12 | 0.137 s |
+
+- `hoco_40s.mp4`, 24 frames, three runs each: before 7.2, 5.73, 5.16 s; after 6.4, 5.69, 5.35 s. `motion_track` over the whole clip: before 9.49, 8.36, 7.59 s; after 8.41, 8.17, 7.78 s.
+- 300 s 1080p clip made from it, 30 fps to 150 s and then 15 fps, one run, windows at 10, 140, 200 and 280 s: before 0.6, 0.5, 0.5, 0.9 s (wrong times; 5 of 6 frames in the last); after 0.7, 0.8, 2.6, 1.8 s (6 of 6 in each).
+- Old and new code on ten constant-rate clips (mp4 at 30 and 29.97 fps, mov, H.264 and MJPEG avi, `hoco_40s.mp4`, `shorter_test.mp4`): sampled frames and motion boxes identical.
+
+## 2026-12-23 (session 81: browser smoke check)
+
+`npm run test:smoke` locally, twice in a row: 4 passed each time, 31.3 s and 42.1 s by Playwright. CI `browser` job (PR #40, first run): 1m45s, 4 passed with no retry.
+
+## 2026-12-23 (session 82: voice service that hangs)
+
+Hanging fake client, 20 lines one after another, all waits scaled to 1/100 (throwaway script outside the repo): before 40 calls, 12.77 s; after 4 calls, 1.28 s. Scaled, not the real service.
+
+## 2026-12-23 (session 84: action probe on long videos; laptop, other projects may have been building)
+
+Generated `testsrc2` 1920x1080 30 fps H.264 clips, one process at a time, main and branch alternating.
+
+| measure | main, three runs (s) | branch, three runs (s) |
+|---|---|---|
+| `compute_crop_box`, 40 s | 1.17, 1.16, 1.13 | 1.16, 1.17, 1.15 |
+| `compute_crop_box`, 320 s | 8.27, 7.48, 7.57 | 4.60, 4.32, 4.38 |
+| `motion_track`, 320 s clip, 300 to 315 s | 8.57, 11.34, 12.33 | 6.20, 7.57, 6.61 |
+
+- The 30 probe frames were identical between main and branch on both clips. Seeks: 0 on 40 s, 29 on 320 s.

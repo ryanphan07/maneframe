@@ -58,7 +58,7 @@ Browser (React/Vite)                    FastAPI backend                         
 Key design points:
 - Motion-based crop: wide stage shots are cropped once per video to where the bright, moving performers are, so the model sees them at useful resolution.
 - Windowed analysis: one LLM call per 10 s window, passing what the model saw and said in the last two windows to avoid repeats.
-- Server-side scheduling: an audio line never starts before the previous one ends plus 0.3 s. It is shifted up to 2 s later, otherwise dropped; the finished quip list shows a dropped line as skipped, with the reason. Lines without audio are still shown.
+- Server-side scheduling: an audio line never starts before the previous one ends plus 0.3 s. It is shifted up to 2 s later, otherwise dropped; the finished quip list shows a dropped line as skipped, with the reason. A line that would run past the end of the video starts up to 2 s earlier, otherwise it is dropped, unless it is the only spoken line. Lines without audio are still shown.
 - Styles and continuity: `hype`, `deadpan` or `broadcast` commentary from a dropdown; each window gets the previous quips and a lion dance glossary. Output is schema-constrained (`LLM_JSON_SCHEMA`).
 - Progressive results: audio is synthesized per window, so the finished part of the commentary plays while the rest is still being analyzed.
 - Phone clips: HEVC, unreadable, rotated, HDR (HLG/PQ) and oversized (long side above `TRANSCODE_MAX_SIDE`, including H.264) uploads are converted to upright SDR H.264 first (at most 1080p and 30 fps, HDR tone-mapped to SDR; a 40 s 4K 120 fps HDR clip converts in about a minute, `docs/BENCHMARKS.md`, session 34). The H.264 size and HDR triggers were tested on tiny generated clips only, not a real 4K H.264 clip.
@@ -80,9 +80,9 @@ For team members: no Python, Node, ffmpeg or git needed (the video tool is downl
 5. First run only: the black window shows this PC's memory, graphics card and free disk space, and offers two language models. Press Enter for the recommended one, or type `9` or `35`:
    - `35`: Qwen3.6-35B-A3B, download 16.5 GB (model 15.7 GB + vision 0.8 GB). Better commentary; recommended with 15 GB of RAM or more.
    - `9`: Qwen3.5-9B, download 6.1 GB (model 5.3 GB + vision 0.9 GB). For PCs with less memory.
-   The model is downloaded once from Hugging Face and checked against a checksum: a few minutes on a fast connection, much longer on slow Wi-Fi. If it is interrupted, or you close the window, start Maneframe again and it continues where it stopped. A connection that crawls is dropped and resumed automatically.
+   The model is downloaded once from Hugging Face and checked against a checksum: a few minutes on a fast connection, much longer on slow Wi-Fi. If it is interrupted, or you close the window, start Maneframe again and it continues where it stopped. A connection that crawls is dropped and resumed automatically. Only three failures in a row without any new data stop a download. A choice whose download did not finish is offered again as the Enter default.
    If the black window says "This PC could not load ... not enough graphics memory", double-click `Change model.bat`, choose `9`, then start Maneframe again.
-6. The browser opens. Keep the black window open while you use Maneframe; close it, or press Ctrl+C, to stop. Ports start at 8080 (language model) and 8000 (app) and move up when taken.
+6. The browser opens. Keep the black window open while you use Maneframe; close it, or press Ctrl+C, to stop. Ports start at 8080 (language model) and 8000 (app) and move up when taken. One copy runs per data folder; starting Maneframe again opens the running one in your browser.
 
 To switch models later, double-click `Change model.bat` (downloaded models are kept, so switching back needs no download). Commentary voices use edge-tts, so generating the audio needs internet even after the model and the video tool are downloaded.
 
@@ -182,14 +182,14 @@ Then set `TTS_ENGINE=kokoro` (and `KOKORO_VOICE=af_nicole`, the default voice) i
 | `KOKORO_MODEL_PATH`, `KOKORO_VOICES_PATH`, `KOKORO_VOICE`, `KOKORO_SPEED`, `KOKORO_LANG`, `KOKORO_GAIN_DB` | models/kokoro/kokoro-v1.0.onnx, models/kokoro/voices-v1.0.bin, af_nicole, 1.0, en-us, 0 | Kokoro model files, voice or blend, speed, language, fixed gain in dB |
 | `TTS_VOICE`, `TTS_RATE`, `TTS_TIMEOUT_SECONDS`, `TTS_CONCURRENCY`, `TTS_RETRIES`, `TTS_RETRY_DELAY_SECONDS`, `TTS_START_STAGGER_SECONDS`, `TTS_ENABLED` | en-US-GuyNeural, +10%, 30, 1, 1, 1, 0.3, true | Speech |
 | `UPLOAD_DIR` | `backend/uploads` | Uploaded videos, audio and exports |
-| `MAX_SHIFT_SEC` | 2.0 | Largest delay allowed to avoid audio overlap |
+| `MAX_SHIFT_SEC` | 2.0 | Largest move, later to avoid audio overlap or earlier to finish before the video ends |
 | `LABELS_DIR` | `data/labels` | Where moment labels are stored, one `<sha256 of the video>.json` per clip; git-ignored and kept after jobs expire |
 | `LABEL_MATCH_SECONDS` | 2.0 | Eval only: how far a quip may be from a labeled moment when `eval_commentary.py --labels` scores a run |
 | `FFMPEG_PATH`, `EXPORT_TIMEOUT_SECONDS`, `TRANSCODE_TIMEOUT_SECONDS` | bundled, 1800, 3600 | ffmpeg for mp4 export: empty uses the binary from `imageio-ffmpeg` (installed by requirements.txt); set a path to use your own |
 | `EXPORT_DUCK_DB`, `EXPORT_QUIP_LUFS` | -14, -14 | mp4 export: how far the original audio is lowered under a quip, and the loudness each quip is normalized to |
 | `TRANSCODE_MAX_SIDE`, `TRANSCODE_MAX_FPS` | 1920, 30 | A clip is converted when it is HEVC or unreadable, rotated, HDR (HLG/PQ), or its long side is above `TRANSCODE_MAX_SIDE`; the copy is scaled to at most that long side and frame rate and HDR is tone-mapped to SDR. Frame rate alone does not trigger a conversion |
 | `MAX_VIDEO_SECONDS`, `MAX_UPLOAD_MB` | 1800, 2048 | Upload limits (guards, not speed promises) |
-| `JOB_TTL_SECONDS`, `JOB_STALE_SECONDS`, `CLEANUP_INTERVAL_SECONDS` | 3600, 1800, 600 | Job expiry; stale-running-job timeout; cleanup interval |
+| `JOB_TTL_SECONDS`, `JOB_STALE_SECONDS`, `CLEANUP_INTERVAL_SECONDS` | 3600, 1800, 600 | Job expiry (the newest completed job does not expire while the server runs); stale-running-job timeout; cleanup interval |
 | `CORS_ORIGINS`, `PUBLIC_BASE_URL`, `LOG_LEVEL` | localhost:5173/3000, http://localhost:8000, INFO | Server |
 
 The system prompt is `backend/app/prompts/commentary_system.txt` plus `lion_dance_glossary.txt` (marked DRAFT until reviewed), an optional `examples.txt` (added only when it has real examples) and the chosen style from `prompts/styles/*.txt`. Restart the backend after editing. Each window also gets the last two windows' summaries and recent quips as earlier context.
@@ -209,6 +209,7 @@ cd frontend
 npm test
 npm run lint
 npm run build
+npm run test:smoke  # upload to downloaded mp4 in a browser with a fake model and no voice service; runs in CI
 npm run test:e2e    # optional: real browser against the real stack, needs the model
 ```
 CI runs the backend tests on Windows, the frontend test, lint and build on Linux, and a browser smoke check on Windows (`npm run test:smoke`: upload to downloaded mp4 with a fake model and no voice); test counts are in [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) Commands. Backend tests fake the LLM and edge-tts and use real tiny videos and a real mp3; the real Piper, Kokoro and ffmpeg tests are skipped without them.
@@ -224,7 +225,7 @@ Still untested: clips longer than 327 s, a PC without the Visual C++ runtime, th
 - "The AI model is not reachable or timed out": start llama-server (`start.ps1` does) and check `LLM_BASE_URL`.
 - "The AI model rejected the request": llama-server returned an HTTP error (the status is in the backend log); check the model and mmproj files and `-c`.
 - `start.ps1` says a port is held by something that is not llama-server: another program (Docker Desktop often takes 8080) uses the port in `LLM_BASE_URL`. Quit it, or change the port there.
-- No audio, "audio unavailable" notice: edge-tts needs internet. `backend\venv\Scripts\python backend\scripts\tts_check.py` synthesizes 6 test lines with your settings and prints OK or FAIL for each.
+- No audio, "audio unavailable" notice: edge-tts needs internet (or set `TTS_ENGINE` to `piper` or `kokoro`). A transient failure is retried once; after 2 lines in a row cannot reach edge-tts the app stops trying for 60 s. Lines without audio are shown as text, with the notice when no line has audio. `backend\venv\Scripts\python backend\scripts\tts_check.py` synthesizes 6 test lines with your settings and prints OK or FAIL for each.
 - Running `uvicorn` by hand, progress stops: selecting text in its console window (Windows QuickEdit) pauses the server until you press Enter.
 - Portable zip: logs are in `%LOCALAPPDATA%\Maneframe\logs`.
 
