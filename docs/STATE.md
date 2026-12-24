@@ -56,7 +56,7 @@ The browser plays the file as a blob URL (the original, not the transcoded copy)
 
 ## Frontend (`frontend/src/`)
 - `App.jsx`: upload via axios, then `WS /ws/analyze/{job_id}` with capped exponential reconnect (5 tries), then a 5 s polling fallback on `GET /api/jobs/{id}` (browser-tested 2026-11-06), switches on `msg.status` only, on `completed` fetches `GET /api/jobs/{id}`, shows toast + inline error, `VITE_API_BASE` (default http://localhost:8000).
-- `components/VideoPlayer.jsx`: blob-URL video, quip queue driven by `timeupdate`, one clip at a time, video ducked to 0.3 while a clip plays, stale lines (older than 4 s) skipped, a volume change made while a clip ducks the video is kept when the clip ends, seek resets, pause/resume handled, autoplay-block notice, "audio unavailable" notice, clickable commentary list that seeks. A line the scheduler dropped is listed in the finished quip list as skipped, with the reason. A file type the server would refuse is refused before the finished commentary is cleared, and a 409 upload answer keeps the finished job.
+- `components/VideoPlayer.jsx`: blob-URL video, quip queue driven by `timeupdate`, one clip at a time, while a clip plays the video drops to the smaller of the listener's volume and 0.3, the player's volume and mute also apply to the clip, stale lines (older than 4 s) skipped, a volume change made while a clip ducks the video is kept when the clip ends, seek resets, pause/resume handled, autoplay-block notice, "audio unavailable" notice, clickable commentary list that seeks. A line the scheduler dropped is listed in the finished quip list as skipped, with the reason. A file type the server would refuse is refused before the finished commentary is cleared, and a 409 upload answer keeps the finished job.
 - Completed jobs show `components/ExportControls.jsx`: "Download video", a captions checkbox (default on), a size choice (Original / Vertical 9:16), optional Start/End seconds with "Set start" / "Set end" buttons that read the player position, a "Rendering video…" state and an error toast; the file is saved as `maneframe_<original name>[_9x16][_<start>-<end>s].mp4` (`exportOptions.js` builds the request params and the name). The response is held in browser memory as a blob. Browser-tested 2026-11-06 (not the audio ducking).
 - A style dropdown (Hype, Deadpan, Broadcast; hardcoded list that must match `prompts/styles/`) sits next to the file picker and is sent as the `style` form field. Browser-tested 2026-11-06.
 - `components/LabelPanel.jsx` (under the commentary once completed): "Add label at current time" pauses the video and opens a form (label, quality, note); the list seeks on click, has Delete and a "Download CSV" link. Lint and build pass; browser-tested 2026-11-06.
@@ -95,7 +95,6 @@ Local-first prototype that runs end to end with no fake output; the direction is
 Collected 2026-12-23. Manual checks still open are in `docs/MANUAL_CHECKS.md` (local).
 
 Player and timeline
-- A listener volume below 0.3 is still raised to 0.3 when the next clip ducks (`duck` in `frontend/src/components/VideoPlayer.jsx`).
 - A late line that cannot fit and is the only spoken one is still cut off at the end of the video (`schedule_quips` in `backend/app/services/commentary.py`).
 
 Launcher
