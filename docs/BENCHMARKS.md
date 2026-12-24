@@ -544,3 +544,18 @@ Generated `testsrc2` 1920x1080 30 fps H.264 clips, one process at a time, main a
 | `motion_track`, 320 s clip, 300 to 315 s | 8.57, 11.34, 12.33 | 6.20, 7.57, 6.61 |
 
 - The 30 probe frames were identical between main and branch on both clips. Seeks: 0 on 40 s, 29 on 320 s.
+
+## 2026-12-23 (session 86: tracking background reused by 9:16 exports; laptop, other projects may have been building)
+
+A 40 s 1920x1080 30 fps `testsrc2` H.264 clip (libx264, no audio) joined 8 times with `-stream_loop 7 -c copy` to
+320 s. One process at a time, main and branch alternating, three rounds. Each process ran `compute_crop_box`, then
+`render_export` 9:16, no captions, 15 s cuts at 60, 150 and 300 s. Throwaway script outside the repo. Seconds.
+
+| measure | main, rounds 1, 2, 3 | branch, rounds 1, 2, 3 |
+|---|---|---|
+| `compute_crop_box` | 17.56, 15.70, 37.63 | 23.00, 15.54, 15.44 |
+| export 60 to 75 s | 20.35, 25.42, 39.61 | 11.02, 5.97, 6.92 |
+| export 150 to 165 s | 21.15, 25.35, 27.90 | 8.12, 5.25, 9.55 |
+| export 300 to 315 s | 21.56, 20.19, 28.46 | 7.45, 7.95, 6.81 |
+
+- `compute_crop_box` timings are noisy. The added work (30 tracking grays and the median), timed alone on 30 random 1080p frames, took 0.352, 0.273, 0.261 s.
