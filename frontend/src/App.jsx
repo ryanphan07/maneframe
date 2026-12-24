@@ -71,6 +71,8 @@ function App() {
   const [maxUploadMb, setMaxUploadMb] = useState(null);
   const [resumed, setResumed] = useState(false); // the job came from localStorage: play the server's copy, there is no local blob
   const [notice, setNotice] = useState('');
+  const [runningJobId, setRunningJobId] = useState(null); // the accepted job that can still be cancelled
+  const [cancelling, setCancelling] = useState(false);
 
   const socketRef = useRef(null);
   const reconnectTimerRef = useRef(null);
@@ -98,6 +100,7 @@ function App() {
 
   const fail = useCallback((message) => {
     terminalRef.current = true;
+    setRunningJobId(null);
     setProcessingStatus('error');
     setCommentaryQuips([]); // unfinished commentary is never left on screen as if it were a result
     setReadyUntil(null);
@@ -125,6 +128,7 @@ function App() {
     try {
       const { data } = await axios.get(`${API_BASE}/api/jobs/${jobId}`);
       if (jobIdRef.current !== jobId) return;
+      setRunningJobId(null);
       setReadyUntil(null);
       setCommentaryQuips(Array.isArray(data.result?.quips) ? data.result.quips : []);
       setAudioAvailable(data.result?.audio_available !== false);
@@ -271,6 +275,7 @@ function App() {
           setCommentaryQuips(data.result.partial.quips || []);
           setReadyUntil(data.result.partial.ready_until || 0);
         }
+        setRunningJobId(saved.jobId);
         closedRef.current = false;
         connectSocket(saved.jobId);
       }
@@ -294,6 +299,24 @@ function App() {
     };
   }, [teardownSocket]);
 
+  // Drop everything on screen and in storage that belongs to the current job.
+  const forgetJob = () => {
+    teardownSocket();
+    jobIdRef.current = null;
+    terminalRef.current = false;
+    attemptsRef.current = 0;
+    setCommentaryQuips([]);
+    setReadyUntil(null);
+    lastPartialFetchRef.current = 0;
+    setAudioAvailable(true);
+    setSkipped({ ranges: [], total: 0 });
+    setDropped([]);
+    setExportJob(null);
+    setResumed(false);
+    clearJob();
+    setRunningJobId(null);
+  };
+
   const handleVideoUpload = async (event) => {
     const input = event.target;
     const file = input.files[0];
@@ -308,21 +331,6 @@ function App() {
 
     // The job on screen is forgotten only once the server accepts the clip: a failed upload gives back a finished one.
     const previous = { processingStatus, progress, statusMessage, errorMessage };
-    const forgetPreviousJob = () => {
-      teardownSocket();
-      jobIdRef.current = null;
-      terminalRef.current = false;
-      attemptsRef.current = 0;
-      setCommentaryQuips([]);
-      setReadyUntil(null);
-      lastPartialFetchRef.current = 0;
-      setAudioAvailable(true);
-      setSkipped({ ranges: [], total: 0 });
-      setDropped([]);
-      setExportJob(null);
-      setResumed(false);
-      clearJob();
-    };
     setErrorMessage('');
     setStatusMessage('');
     setProgress(0);
@@ -336,8 +344,9 @@ function App() {
     try {
       const { data } = await axios.post(`${API_BASE}/api/upload`, formData);
       const jobId = data.job_id;
-      forgetPreviousJob();
+      forgetJob();
       jobIdRef.current = jobId;
+      setRunningJobId(jobId);
       saveJob({ jobId, fileName: file.name, style });
       setExportJob({ jobId, fileName: file.name });
 
@@ -360,10 +369,38 @@ function App() {
         toast.error(errorDetail(error, fallback), { position: 'top-right' });
         return;
       }
-      forgetPreviousJob();
+      forgetJob();
       fail(errorDetail(error, 'Failed to upload video.'));
     } finally {
       input.value = '';
+    }
+  };
+
+  const handleCancel = async () => {
+    const jobId = runningJobId;
+    if (!window.confirm('Stop working on this clip? The commentary so far will be deleted.')) return;
+    setCancelling(true);
+    teardownSocket(); // first, so the server's `error` message does not show up as a failure
+    try {
+      await axios.post(`${API_BASE}/api/jobs/${jobId}/cancel`);
+      if (jobIdRef.current !== jobId) return;
+      forgetJob();
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+      setVideoUrl(null);
+      setProcessingStatus('idle');
+      setProgress(0);
+      setStatusMessage('');
+      setErrorMessage('');
+      setNotice('Cancelled. You can choose another clip.');
+    } catch (error) {
+      if (jobIdRef.current !== jobId) return;
+      toast.error(errorDetail(error, 'Could not cancel the clip.'), { position: 'top-right' });
+      attemptsRef.current = 0;
+      closedRef.current = false;
+      connectSocket(jobId); // the server sends the current state, so a finished job shows its result
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -430,6 +467,11 @@ function App() {
               />
             </div>
             <small>{progress}%</small>
+            {inFlight && runningJobId && (
+              <button type="button" onClick={handleCancel} disabled={cancelling} style={{ marginLeft: '0.75rem' }}>
+                {cancelling ? 'Cancelling…' : 'Cancel'}
+              </button>
+            )}
           </div>
         )}
 

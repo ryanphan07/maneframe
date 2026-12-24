@@ -18,6 +18,7 @@ logger = logging.getLogger("maneframe.jobs")
 
 PHASES = ("uploading", "extracting", "analyzing", "synthesizing", "completed", "error")
 TERMINAL = {"completed", "error"}
+CANCEL_WAIT_SECONDS = 5  # how long cancel() waits for the pipeline task to end
 
 
 class JobNotFoundError(KeyError):
@@ -134,6 +135,18 @@ class JobStore:
             job.updated_at = time.time()
             return job
         self.update(job_id, "error", job.progress, message)
+
+    async def cancel(self, job_id: str) -> Job:
+        """Stop a running job and wait briefly for its task. A finished job is returned unchanged."""
+        job = self.get(job_id)
+        if job.status in TERMINAL:
+            return job
+        task = self._tasks.get(job_id)
+        self.fail(job_id, "Cancelled.")  # first, so nothing the task still does can change how the job ended
+        if task is not None:
+            task.cancel()
+            await asyncio.wait({task}, timeout=CANCEL_WAIT_SECONDS)  # neither raises its error nor cancels on timeout
+        return job
 
     def subscribe(self, job_id: str) -> asyncio.Queue:
         job = self.get(job_id)
