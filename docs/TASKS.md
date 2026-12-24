@@ -4,7 +4,7 @@ Design decisions are in `docs/DECISIONS.md`; what is implemented is in `docs/STA
 
 ## Maintenance mode (2026-11-13)
 The documents describe v0.4.0 ([latest release](https://github.com/ryanphan07/maneframe/releases/latest)); Phase 4's bursts 1 to 5 below are closed; the Parked list stays parked.
-v0.4.0 adds: a second start opens the running copy, lines that could not fit are listed with the reason and the last line is no longer cut off, and volume and mute apply to the commentary.
+v0.4.0 adds: a second start opens the running copy, lines that could not fit are listed with the reason and the last line is no longer cut off, volume and mute apply to the commentary, and a running clip can be cancelled.
 It also adds: fixes for phone clips with uneven frame rates or short sound tracks, faster long clips and repeat 9:16 exports, and clearer full-disk messages.
 And: downloads survive repeated drops, a system proxy no longer breaks the app, and other websites can no longer use the app or its language model.
 
