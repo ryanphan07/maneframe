@@ -32,18 +32,23 @@ const VideoPlayer = ({ videoUrl, jobId, apiBase, commentaryQuips, readyUntil = n
     let audio = null;
     let originalVolume = null;
     let userChangedVolume = false;
+    let duckedLevel = null;
 
     const duck = () => {
       if (originalVolume === null) originalVolume = video.volume;
       userChangedVolume = false;
-      video.volume = DUCKED_VOLUME;
+      duckedLevel = Math.min(originalVolume, DUCKED_VOLUME); // never louder than the listener had it
+      video.volume = duckedLevel;
     };
 
-    // A change while ducked that is not our own is the listener's choice: restore to that instead.
+    // A change while ducked that is not our own is the listener's choice: the line takes it and the video
+    // returns to it afterwards. Muting fires the same event without changing the volume.
     const handleVolumeChange = () => {
-      if (originalVolume === null || (video.volume === DUCKED_VOLUME && !userChangedVolume)) return;
+      if (audio) audio.muted = video.muted;
+      if (originalVolume === null || (video.volume === duckedLevel && !userChangedVolume)) return;
       userChangedVolume = true;
       originalVolume = video.volume;
+      if (audio) audio.volume = originalVolume;
     };
 
     const restoreVolume = () => {
@@ -77,6 +82,8 @@ const VideoPlayer = ({ videoUrl, jobId, apiBase, commentaryQuips, readyUntil = n
         const clip = new Audio(quip.audio_url);
         audio = clip;
         duck();
+        clip.volume = originalVolume;
+        clip.muted = video.muted;
 
         const done = () => {
           if (audio !== clip) return;
