@@ -10,7 +10,7 @@ from app.config import settings
 from app.services.export import DiskFullError, ExportError, forget_job_locks
 from app.services.commentary import process_video_commentary
 from app.services.llm import DEFAULT_STYLE, LLMOutputError
-from app.services.jobs import job_store
+from app.services.jobs import TERMINAL, JobNotFoundError, job_store
 from app.services.transcode import normalize_video
 from app.services.video_processor import UnusableVideo, get_video_duration, is_video_corrupt
 
@@ -158,6 +158,13 @@ async def run_pipeline(job_id: str, video_path: str, style: str = DEFAULT_STYLE)
     task = asyncio.current_task()
     if task is not None:
         job_store.register_task(job_id, task)
+    try:
+        already_ended = job_store.get(job_id).status in TERMINAL
+    except JobNotFoundError:
+        already_ended = False
+    if already_ended:  # cancelled before this task started
+        cleanup_job_files(job_id, video_path)
+        return
     async def progress_cb(status: str, progress: int, message: Optional[str] = None) -> None:
         try:
             job_store.update(job_id, status, progress, message)

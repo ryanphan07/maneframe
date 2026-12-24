@@ -325,3 +325,107 @@ describe('resume after a page refresh', () => {
     expect(localStorage.getItem('maneframe.job')).not.toBeNull();
   });
 });
+
+describe('cancel a running job', () => {
+  const button = () => screen.queryByRole('button', { name: 'Cancel' });
+  const fileInput = (container) => container.querySelector('input[type="file"]');
+  const pick = async (container, name = 'clip.mp4') => {
+    await act(async () => {
+      fireEvent.change(fileInput(container), { target: { files: [new File(['x'], name, { type: 'video/mp4' })] } });
+    });
+  };
+  const finished = { data: { status: 'completed', progress: 100, result: { quips: [quip(2, 'done quip')], total_windows: 3, skipped: [] } } };
+  const open = async () => {
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/styles')) return Promise.resolve(stylesResponse);
+      if (url.endsWith('/labels')) return Promise.resolve({ data: { labels: [], label_options: [], qualities: [] } });
+      return Promise.resolve(finished);
+    });
+    const view = render(<App />);
+    await waitFor(() => expect(screen.getByLabelText('Commentary style')).toHaveValue('hype'));
+    return view;
+  };
+  const startJob = async () => {
+    const view = await open();
+    axios.post.mockResolvedValueOnce({ data: { job_id: 'j1' } });
+    await pick(view.container);
+    return view;
+  };
+  const clickCancel = async () => { await act(async () => { fireEvent.click(button()); }); };
+  const answer = (yes) => vi.stubGlobal('confirm', vi.fn(() => yes));
+
+  it('shows no button before the server accepts the clip', async () => {
+    const { container } = await open();
+    let accept;
+    axios.post.mockImplementationOnce(() => new Promise((resolve) => { accept = () => resolve({ data: { job_id: 'j1' } }); }));
+    await pick(container);
+    expect(button()).not.toBeInTheDocument();
+    await act(async () => { accept(); });
+    expect(button()).toBeInTheDocument();
+  });
+
+  it('shows no button while a new upload is sent after a finished job', async () => {
+    const { container } = await startJob();
+    await act(async () => { FakeSocket.instances[0].send({ status: 'completed', progress: 100 }); });
+    expect(button()).not.toBeInTheDocument();
+    axios.post.mockImplementationOnce(() => new Promise(() => {}));
+    await pick(container, 'next.mp4');
+    expect(screen.getByText('Uploading')).toBeInTheDocument();
+    expect(button()).not.toBeInTheDocument();
+  });
+
+  it('cancels after a yes, forgets the job and frees the file button', async () => {
+    const { container } = await startJob();
+    answer(true);
+    let release;
+    axios.post.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve({ data: { status: 'error' } }); }));
+    await clickCancel();
+    expect(window.confirm).toHaveBeenCalledWith('Stop working on this clip? The commentary so far will be deleted.');
+    expect(screen.getByRole('button', { name: 'Cancelling…' })).toBeDisabled();
+    await act(async () => { release(); });
+    expect(axios.post).toHaveBeenLastCalledWith(expect.stringMatching(/\/api\/jobs\/j1\/cancel$/));
+    expect(localStorage.getItem('maneframe.job')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Cancelled. You can choose another clip.');
+    expect(fileInput(container)).toBeEnabled();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:local');
+    expect(container.querySelector('video')).toBeNull();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('posts nothing after a no', async () => {
+    await startJob();
+    answer(false);
+    await clickCancel();
+    expect(axios.post).toHaveBeenCalledTimes(1); // the upload
+    expect(button()).toBeEnabled();
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  it('shows why a cancel was refused, reconnects and shows the result', async () => {
+    await startJob();
+    answer(true);
+    axios.post.mockRejectedValueOnce({ response: { status: 409, data: { detail: 'This clip is already finished.' } } });
+    await clickCancel();
+    expect(toast.error).toHaveBeenCalledWith('This clip is already finished.', { position: 'top-right' });
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(FakeSocket.instances[1].url).toContain('/ws/analyze/j1');
+    await act(async () => { FakeSocket.instances[1].send({ status: 'completed', progress: 100 }); });
+    expect(await screen.findByText(/done quip/)).toBeInTheDocument();
+    expect(button()).not.toBeInTheDocument();
+  });
+
+  it('cancels a job resumed after a refresh', async () => {
+    localStorage.setItem('maneframe.job', JSON.stringify({ jobId: 'j9', fileName: 'big.mov', style: 'hype' }));
+    axios.get.mockImplementation((url) => Promise.resolve(url.endsWith('/api/styles') ? stylesResponse : partialJob([quip(1, 'resumed quip')])));
+    const { container } = render(<App />);
+    await screen.findByText(/resumed quip/);
+    answer(true);
+    axios.post.mockResolvedValueOnce({ data: { status: 'error' } });
+    await clickCancel();
+    expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/api\/jobs\/j9\/cancel$/));
+    expect(screen.queryByText(/resumed quip/)).not.toBeInTheDocument();
+    expect(localStorage.getItem('maneframe.job')).toBeNull();
+    expect(fileInput(container)).toBeEnabled();
+  });
+});

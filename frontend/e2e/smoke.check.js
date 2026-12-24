@@ -2,6 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { FAKE_LLM_PORT } from './fake-llm.js';
 import { downloadExport, quipRows, upload } from './helpers.js';
@@ -90,4 +91,25 @@ test('with the model down, the page says so and takes another upload', async () 
   await expect(page.getByRole('banner').getByRole('alert'))
     .toHaveText('The AI model is not reachable or timed out. Is llama-server running?', { timeout: 60 * 1000 });
   await expect(page.locator('input[type=file]')).toBeEnabled();
+});
+
+test('Cancel stops a clip the model is working on and takes another upload', async () => {
+  // a model that accepts requests and never answers, so the job is still running when Cancel is clicked
+  const silent = http.createServer(() => {});
+  await new Promise((resolve) => { silent.listen(0, '127.0.0.1', resolve); });
+  try {
+    await stopBackend();
+    await startBackend({ ...BACKEND_ENV, LLM_BASE_URL: `http://127.0.0.1:${silent.address().port}/v1` });
+    await upload(page, clip);
+    await expect(page.locator('strong', { hasText: /^Analyzing video$/ })).toBeVisible({ timeout: 60 * 1000 });
+    page.once('dialog', (dialog) => dialog.accept());
+    const clicked = Date.now();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('input[type=file]')).toBeEnabled();
+    console.log(`Cancel: file button enabled ${Date.now() - clicked} ms after the click`);
+    await expect(page.getByRole('status').filter({ hasText: 'Cancelled. You can choose another clip.' })).toBeVisible();
+  } finally {
+    silent.closeAllConnections();
+    silent.close();
+  }
 });

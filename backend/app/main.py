@@ -222,6 +222,21 @@ async def get_job(job_id: str):
     }
 
 
+@app.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str):
+    """Stop a running job; its record stays with status `error` and message `Cancelled.` A finished one is a 409."""
+    finished = HTTPException(status_code=409, detail="This clip is already finished.")
+    try:
+        if job_store.get(job_id).status == "completed":
+            raise finished
+        job = await job_store.cancel(job_id)
+    except JobNotFoundError:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status == "completed":
+        raise finished
+    return {"job_id": job.job_id, "status": job.status, "message": job.message}
+
+
 @app.get("/api/jobs/{job_id}/video")
 async def job_video(job_id: str):
     """The server's prepared copy of the job's video (H.264 when the upload needed converting), with Range support,
