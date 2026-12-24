@@ -306,7 +306,7 @@ function App() {
       return;
     }
 
-    // The job on screen is forgotten only once the server answers: a "busy" refusal gives it back.
+    // The job on screen is forgotten only once the server accepts the clip: a failed upload gives back a finished one.
     const previous = { processingStatus, progress, statusMessage, errorMessage };
     const forgetPreviousJob = () => {
       teardownSocket();
@@ -350,12 +350,14 @@ function App() {
       connectSocket(jobId);
     } catch (error) {
       console.error('Error uploading video:', error);
-      if (error?.response?.status === 409) {
+      const busy = error?.response?.status === 409;
+      if (busy || previous.processingStatus === 'completed') {
         setProcessingStatus(previous.processingStatus);
         setProgress(previous.progress);
         setStatusMessage(previous.statusMessage);
         setErrorMessage(previous.errorMessage);
-        toast.error(errorDetail(error, 'Another clip is still being processed.'), { position: 'top-right' });
+        const fallback = busy ? 'Another clip is still being processed.' : 'Failed to upload video.';
+        toast.error(errorDetail(error, fallback), { position: 'top-right' });
         return;
       }
       forgetPreviousJob();

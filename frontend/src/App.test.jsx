@@ -200,6 +200,59 @@ describe('resume after a page refresh', () => {
     expect(JSON.parse(localStorage.getItem('maneframe.job'))).toEqual(saved);
   });
 
+  const finishedResponse = { data: { status: 'completed', progress: 100, result: { quips: [quip(2, 'done quip')], total_windows: 3, skipped: [] } } };
+  const uploadNext = async (container) => {
+    await act(async () => {
+      fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'next.mp4', { type: 'video/mp4' })] } });
+    });
+  };
+  const showFinishedJob = async () => {
+    localStorage.setItem('maneframe.job', JSON.stringify(saved));
+    serve(Promise.resolve(finishedResponse));
+    const view = render(<App />);
+    await screen.findByText(/done quip/);
+    return view;
+  };
+
+  it.each([
+    ['the server answers 500', { response: { status: 500, data: { detail: 'The disk is full.' } } }, 'The disk is full.'],
+    ['the connection drops', new Error('Network Error'), 'Failed to upload video.'],
+  ])('keeps the finished job and its commentary when %s', async (_name, error, reason) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { container } = await showFinishedJob();
+    axios.post.mockRejectedValueOnce(error);
+    await uploadNext(container);
+    expect(toast.error).toHaveBeenCalledWith(reason, { position: 'top-right' });
+    expect(screen.getByText(/done quip/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download video' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('maneframe.job'))).toEqual(saved);
+  });
+
+  it('shows the reason and frees the file button when an upload fails with no finished job', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    axios.get.mockResolvedValue(stylesResponse);
+    axios.post.mockRejectedValueOnce({ response: { status: 500, data: { detail: 'The disk is full.' } } });
+    const { container } = render(<App />);
+    await waitFor(() => expect(screen.getByLabelText('Commentary style')).toHaveValue('hype'));
+    await uploadNext(container);
+    expect(screen.getByRole('alert')).toHaveTextContent('The disk is full.');
+    expect(container.querySelector('input[type="file"]')).toBeEnabled();
+  });
+
+  it('replaces a restored job when the next upload succeeds', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { container } = await showFinishedJob();
+    axios.post.mockRejectedValueOnce(new Error('Network Error'));
+    await uploadNext(container);
+    axios.post.mockResolvedValueOnce({ data: { job_id: 'j10' } });
+    await uploadNext(container);
+    expect(screen.queryByText(/done quip/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download video' })).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('maneframe.job')).jobId).toBe('j10');
+    expect(FakeSocket.instances[0].url).toContain('/ws/analyze/j10');
+  });
+
   it('reconnects the WebSocket and shows partial quips for a running job', async () => {
     localStorage.setItem('maneframe.job', JSON.stringify(saved));
     serve(Promise.resolve(partialJob([quip(1, 'resumed quip')])));
