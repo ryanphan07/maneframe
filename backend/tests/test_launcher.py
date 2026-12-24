@@ -649,6 +649,83 @@ def test_ffmpeg_path_and_warmup_message_reach_the_backend(tmp_path, monkeypatch,
     assert "Warming up the language model (the first start after a download can take a few minutes)..." in capsys.readouterr().out
 
 
+# ---- the model port's key ----
+
+def _files_text(folder):
+    return b"".join(p.read_bytes() for p in Path(folder).rglob("*") if p.is_file()).decode("utf-8", "replace")
+
+
+def _start(tmp_path, monkeypatch):
+    """One launcher start with fake processes: the commands, environments, warm-up requests and data files it made."""
+    seen = {"cmds": [], "envs": [], "warm": []}
+
+    class Proc:
+        pid = 1
+        returncode = None
+
+        def __init__(self, cmd, **kw):
+            seen["cmds"].append(cmd)
+            seen["envs"].append(kw.get("env"))
+
+        def poll(self):
+            return None
+
+    def fake_open(request, timeout):
+        seen["warm"].append(request)
+        return FakeResp(b"", 0, 200, FakeClock(), 0, 1)
+
+    def interrupt(_):  # the app is running: read the data folder while running.json is there
+        seen["files"] = _files_text(tmp_path)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(launcher.os.path, "isfile", lambda p: True)
+    monkeypatch.setattr(launcher, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(launcher, "load_ffmpeg_pin", lambda: {"size": 1})
+    monkeypatch.setattr(launcher, "ffmpeg_bytes_needed", lambda d, p: 0)
+    monkeypatch.setattr(launcher, "select_model", lambda *a, **k: ("m.gguf", "p.gguf"))
+    monkeypatch.setattr(launcher, "ensure_ffmpeg", lambda d, p: "ffmpeg.exe")
+    monkeypatch.setattr(launcher, "free_port", lambda preferred, avoid=(): preferred)
+    monkeypatch.setattr(launcher, "http_get", lambda url, timeout=3: (200, '{"status":"ok"}'))
+    monkeypatch.setattr(launcher, "stop", lambda p: None)
+    monkeypatch.setattr(launcher.KillOnClose, "add", lambda self, p: None)
+    monkeypatch.setattr(launcher.subprocess, "Popen", Proc)
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda u: None)
+    monkeypatch.setattr(launcher, "open_local", fake_open)
+    monkeypatch.setattr(launcher.time, "sleep", interrupt)
+    assert launcher.main() == 0
+    return seen
+
+
+def _keys(seen):
+    llama_env, api_env = seen["envs"]
+    return llama_env["LLAMA_API_KEY"], api_env["LLM_API_KEY"], seen["warm"][0].get_header("Authorization")
+
+
+def test_the_model_server_backend_and_warmup_share_one_secret_key(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("LLAMA_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    seen = _start(tmp_path, monkeypatch)
+    key, api_key, header = _keys(seen)
+    assert key and key != "local-key"
+    assert api_key == key and header == f"Bearer {key}"
+    assert len(seen["cmds"]) == 2 and not any(key in str(arg) for cmd in seen["cmds"] for arg in cmd)
+    assert key not in capsys.readouterr().out
+    assert key not in seen["files"] and key not in _files_text(tmp_path)
+
+
+def test_a_key_already_in_the_environment_is_replaced(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLAMA_API_KEY", "users-llama-key")
+    monkeypatch.setenv("LLM_API_KEY", "users-llm-key")
+    key, api_key, header = _keys(_start(tmp_path, monkeypatch))
+    assert key not in ("users-llama-key", "users-llm-key", "local-key")
+    assert api_key == key and header == f"Bearer {key}"
+
+
+def test_each_start_has_its_own_key(tmp_path, monkeypatch):
+    first = _keys(_start(tmp_path, monkeypatch))[0]
+    assert _keys(_start(tmp_path, monkeypatch))[0] != first
+
+
 def test_redirected_output_is_line_buffered(tmp_path):
     # os._exit skips the final flush, so only lines already written reach the file.
     code = """

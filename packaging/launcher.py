@@ -12,6 +12,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -797,10 +798,13 @@ def run(data, change_model):
     logs = os.path.join(data, "logs")
     job = KillOnClose()
     started = []
+    # A new key each start, so web pages cannot use the model's port. Passed by environment (a command line shows in
+    # the process list), never printed or written; setting it also replaces any key the user's environment already has.
+    key = secrets.token_urlsafe(32)
     try:
         llama_log = open(os.path.join(logs, "llama-server.log"), "wb")
         llama = subprocess.Popen(
-            llama_command(model, mmproj, llama_port),
+            llama_command(model, mmproj, llama_port), env=dict(os.environ, LLAMA_API_KEY=key),
             cwd=os.path.dirname(LLAMA), stdout=llama_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         started.append(llama)
         job.add(llama)
@@ -825,7 +829,7 @@ def run(data, change_model):
         print("Warming up the language model (the first start after a download can take a few minutes)...")
         warm = urllib.request.Request(
             f"{llama_base}/chat/completions", method="POST",
-            headers={"Content-Type": "application/json", "Authorization": "Bearer local-key"},
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
             data=json.dumps({"model": "local", "max_tokens": 1, "temperature": 0,
                              "messages": [{"role": "user", "content": "Say hi."}],
                              "chat_template_kwargs": {"enable_thinking": False}}).encode())
@@ -839,6 +843,7 @@ def run(data, change_model):
             "UPLOAD_DIR": os.path.join(data, "uploads"),
             "LABELS_DIR": os.path.join(data, "labels"),
             "LLM_BASE_URL": llama_base,
+            "LLM_API_KEY": key,
             "PUBLIC_BASE_URL": f"http://127.0.0.1:{backend_port}",
             "FFMPEG_PATH": ffmpeg,
             "PYTHONDONTWRITEBYTECODE": "1",
