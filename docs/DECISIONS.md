@@ -452,3 +452,23 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Smaller calls:
   - GB means 1024^3, the need rounds up and the free space rounds down. Alternative: plain rounding. Why: the two numbers never read as if the clip would fit. Under 0.1 GB free reads "0.0 GB".
   - Only a lettered drive is named; a network share or other path gets no location. Why: a message never carries a path.
+
+### D61. The release zip is checked by a local script, not by CI
+- Decision: `scripts/check_package.py` runs the packaged launcher from a built zip with the real 9B model and the real voice service.
+- Alternative considered: a CI job.
+- Why: the model is 6 GB, and this is what a user runs.
+- Tradeoff: someone has to run it (about 5 minutes); it needs internet (ffmpeg download, voices).
+- Smaller calls:
+  - No audio is a WARN, not a FAIL, including a finished job with no lines, because the voice service is outside the zip. A run can exit 0 with no spoken line.
+  - The launcher's child processes are listed with PowerShell (`Win32_Process`) and then held by Windows handles, so a reused pid is never stopped. Alternative: add `psutil`. The script uses the standard library and `httpx` only.
+  - The script is 287 lines, over the brief's "about 250". Alternative: drop the `backend.log` lines on a failed start; they were kept because they name the cause.
+- What it covers of the manual checks (neither is closed):
+  - MC-20: from step 5, the app starts, prints its address and completes a clip with audio. Still by hand: steps 1 to 3, double-clicking, the browser opening, Windows security prompts, hearing the audio.
+  - MC-23: step 2 (extracting, not through Explorer), steps 11 and 12, step 15's length and amount of sound (9:16 only), a second start while running (not during loading, step 10, or a job, step 13), servers stopping when the launcher process is killed (not by closing the window, step 16). Still by hand: steps 3 to 8, 10, 13's browser tab, 14, 15's listening, 16's restart, double-clicking and security prompts.
+
+### D62. The packaged app's model port needs a new key at every start
+- Decision: the launcher makes a random key (`secrets.token_urlsafe(32)`) and sets `LLAMA_API_KEY` for llama-server, `LLM_API_KEY` for the backend and the `Authorization` header for the warm-up. It replaces any key already in the user's environment and is never printed or written to disk. `/health` stays open.
+- Alternatives considered: `--cors-origins localhost` (the request would still run, and Host is not checked); sending model traffic through the backend (far more code).
+- Why: a web page could use llama-server's port. The key goes by environment variable, not `--api-key`, because a command line shows in the process list.
+- Tradeoff: another program can no longer use the packaged app's model port; that was never a documented feature.
+- Checked by hand (llama-server b10679, no model loaded, 2026-12-23): `/health` without a key 200; `/v1/chat/completions`, `/props` and `/v1/models` without a key 401; with the key 400 "model 'x' not found". A full job with the key is not yet checked.
