@@ -430,12 +430,19 @@ def test_line_shifted_late_that_then_runs_past_the_end_is_dropped():
 
 def test_the_only_spoken_line_is_kept_even_when_it_cannot_fit():
     quips = [na(1.0), aq(9.0, 4.0)]
-    assert scheduled(quips) == ([1.0, 7.0], [])
+    assert scheduled(quips) == ([1.0, 6.0], [])
     assert scheduled([aq(1.0, 12.0)]) == ([0.0], [])
     out, dropped = scheduled(quips, complete=False)  # more quips may come: not decided yet
     assert out == [1.0] and len(dropped) == 1
     out, dropped = scheduled([aq(5.0, 9.0), aq(9.9, 8.0)])  # nothing fits: one line is still spoken
     assert out == [3.0] and [d["timestamp"] for d in dropped] == [9.9]
+
+
+def test_schedule_quips_single_quip_shifted_to_fit_video():
+    out, dropped = scheduled([aq(9.5, 4.0)])  # needs 3.5 s, more than MAX_SHIFT_SEC
+    assert out == [6.0] and dropped == []
+    out, _ = scheduled([aq(9.5, 4.0012)])
+    assert out == [5.99] and out[0] + 4.0012 <= 10.0  # rounded down, never past the end
 
 
 def test_a_line_moved_earlier_stays_in_time_order_with_silent_quips():

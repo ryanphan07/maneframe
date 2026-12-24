@@ -82,8 +82,8 @@ def schedule_quips(
     else it is dropped. Quips without audio never block.
 
     `complete` says no more quips are coming. Only then can a late quip turn out to be the only spoken one, which is kept
-    (moved earlier by MAX_SHIFT_SEC, not before 0) instead of leaving the video silent. Everything else depends on
-    earlier quips alone, so a partial timeline (complete=False) never shows what the final one drops or moves.
+    instead of leaving the video silent: if it is the only quip with audio, it moves as far earlier as it needs to
+    finish with the video, otherwise by MAX_SHIFT_SEC, never before 0. Everything else depends on earlier quips alone, so a partial timeline (complete=False) never shows what the final one drops or moves.
 
     Progressive runs reschedule the whole timeline every window; pass the same `logged` set each time so a given shift or
     drop is logged once. Each dropped quip is appended to `dropped` (if given) with a reason the user can read."""
@@ -148,9 +148,13 @@ def schedule_quips(
         result.append(quip)
 
     if complete and audio_end is None and only_line is not None:  # nothing spoken was kept
-        only_line["timestamp"] = round(max(0.0, only_line["timestamp"] - settings.MAX_SHIFT_SEC), 2)
+        start = only_line["timestamp"] - settings.MAX_SHIFT_SEC
+        if sum(1 for q in quips if q.get("audio_url") and q.get("duration_sec")) == 1:
+            # the video has one spoken line: move it as far as it needs to finish with the video
+            start = math.floor((video_duration - only_line["duration_sec"]) * 100 + 1e-6) / 100
+        only_line["timestamp"] = round(max(0.0, start), 2)
         if _first_time(("only", only_drop["timestamp"])):
-            logger.info("Keeping the only spoken quip, at t=%.2f, though it runs past the end", only_line["timestamp"])
+            logger.info("Keeping the only spoken quip, moved to t=%.2f", only_line["timestamp"])
         drops.remove(only_drop)
         result.append(only_line)
     if dropped is not None:

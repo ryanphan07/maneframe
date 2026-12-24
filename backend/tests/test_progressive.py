@@ -214,7 +214,7 @@ async def test_late_lines_agree_between_partial_and_final(monkeypatch, three_win
 @pytest.mark.anyio
 @pytest.mark.parametrize("later,want", [
     ([q(22, "c")], [(22.0, "c")]),  # a later line can be spoken, so the early long one is dropped
-    ([], [(6.0, "long")]),          # it turns out to be the only line: kept
+    ([], [(5.0, "long")]),          # it turns out to be the only line: kept, finishing at 30 s
 ])
 async def test_partials_never_show_a_late_line_before_it_is_known_to_be_the_only_one(monkeypatch, three_windows, later, want):
     async def tts(quip, video_id=None):
