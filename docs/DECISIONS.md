@@ -387,3 +387,68 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
   - The windows of an arm run's `failed_windows` count towards an estimated length / only `windows` / the clip did last that long.
   - A length that is not a finite number of 0 or more is refused like any unreadable stats file / fall back to an estimate / it would hide a broken file.
   - A share under 0.1% is printed as "under 0.1%" / 0.0% / the share is never zero.
+
+### D52. README results without a number in BENCHMARKS state the verdict in words
+- Decision: Results rows whose numbers are only in docs/research/ state the verdict in words and link there.
+- Alternative considered: quote the research-doc numbers, as README did before.
+- Why: the task allowed only numbers that are in docs/BENCHMARKS.md.
+- Tradeoff: the judge, bf16 and LoRA rows are less concrete.
+
+### D53. The player's mute and volume cover the commentary
+- Decision: muting the player also silences the spoken lines. During a line the video drops to the smaller of the listener's volume and 0.3; the line plays at the listener's own volume.
+- Alternative considered: commentary goes on while the video is muted; a fixed 0.3 for the video and full volume for the line, as before.
+- Why: someone who mutes the player expects silence, and a quiet video must never get louder.
+- Tradeoff: nobody can mute only the crowd (the volume slider cannot do that either). At 0.3 or below the video is not lowered under the line at all, so the line has less room over the crowd.
+
+### D54. The motion scorer and the write-up report the constant-answer score
+- Decision: `motion_probe.py score` prints, under its results table, what always giving the owner's most common main move on the scored set would score (tie: first in `MOVES`).
+- Alternative considered: make it a gate or a win condition.
+- Why: the gate, the +20 check and Rule M were fixed before the labels existed, and D39 stands.
+- Tradeoff: it is picked with the labels in view, so it is a reference point and not a usable method, and nothing acts on it.
+
+### D55. The 9:16 tracking background is kept in memory per video
+- Decision: the background that 9:16 tracking compares against (median gray and lit mask of the 30 probe frames) is kept in memory per video, keyed by absolute path, size, `st_mtime_ns` and duration, 4 most recently used. `compute_crop_box` and `motion_track` both fill it; only `motion_track` reads it.
+- Alternative considered: save the arrays to disk beside the job; keep the job's crop box for the export.
+- Why: each new trim re-read the same 30 frames. Jobs do not survive a restart, so disk gains nothing and adds files to clean up. The box is not what tracking needs.
+- Tradeoff: 162,000 bytes per remembered 16:9 video (129,600 median, 32,400 lit), 648,000 for four. Taller frames take more.
+- Smaller calls:
+  - A `motion_track` call with a non-default `min_brightness` neither reads nor fills the store. Alternative: keep the per-pixel maximum instead of the lit mask; add the brightness to the key. Why: the stored mask is made with the default; no caller passes another value, and this is the smallest guard. Such a call reads the frames every time.
+
+### D56. The server checks who is calling
+- Decision: one ASGI middleware (`backend/app/local_only.py`) for HTTP and WebSocket. The Host name must be `localhost`, `127.0.0.1`, `::1` or the host of `PUBLIC_BASE_URL`; an `Origin`, when sent, must match the Host's host and port or be listed in `CORS_ORIGINS`. Refusals are 403 before the body is read, or a WebSocket close 1008 before accept. No new setting.
+- Alternative considered: Starlette `TrustedHostMiddleware` (host only, so foreign uploads and WebSockets would still work); a token on every request (changes the API for the same protection).
+- Why: the server has no login, so other websites in the same browser could otherwise start jobs on it, listen to them or read its data.
+- Tradeoff: opening the app from another device needs `PUBLIC_BASE_URL` set to that address.
+- Smaller calls:
+  - `Origin: null` is refused even when `CORS_ORIGINS` holds `*`. Alternative: let `*` cover it. Why: the brief says null is refused, and any web page can send it from a sandboxed frame. One line in `origin_allowed`.
+  - Origin ports are compared with the scheme's default filled in (`localhost:80` equals `http://localhost`). The scheme itself is not compared, only host and port, as the brief says.
+
+### D57. A full disk during conversion or export is recognised after the fact
+- Decision: `DiskFullError(ExportError)`, status 507: ffmpeg failed and its output has "No space left on device", or an `OSError` with ENOSPC or winerror 39/112. The message names the drive only.
+- Alternative considered: check free space first.
+- Why: the needed size can only be guessed.
+- Tradeoff: if ffmpeg's wording changes, the general message returns.
+- Smaller calls:
+  - The launcher's rule is copied, not imported, because the launcher must run without the backend.
+  - The export folder is created inside `render_export`'s try, so its `OSError` is covered by the same handler. Alternative: a second handler around it.
+
+### D58. A failed upload restores the finished job
+- Decision: if the job on screen was finished, any failed upload restores it (as for "server busy") and shows the reason as a toast.
+- Alternative considered: keep the red error box above the restored commentary.
+- Why: a red box would look as if the finished job had failed.
+- Tradeoff: the reason disappears with the toast.
+
+### D59. Addresses on this PC are called without the system proxy
+- Decision: a model or app address on this PC is called without the system proxy; every other address is unchanged. The backend builds its client in `llm.make_client`, which turns `trust_env` off when the host is in `local_only.LOCAL_HOSTS`; the launcher uses `open_local` for its health checks and warm-up, and keeps the proxy for downloads. No new setting.
+- Alternative considered: rely on the Windows bypass list or `NO_PROXY`; turn the proxy off for every address.
+- Why: the backend's client went to the proxy even with 127.0.0.1 on the bypass list; a remote `LLM_BASE_URL` or a download may need the proxy.
+- Tradeoff: for a local address the client also ignores the other environment settings `trust_env` covers, such as `SSL_CERT_FILE`.
+
+### D60. Upload space is checked from Content-Length before the body is read
+- Decision: `main.reject_oversized_upload` needs twice the size when the temp folder and `UPLOAD_DIR/videos` share a volume, else once on each; expired jobs are purged once before refusing; the answer is a 507 with `detail`.
+- Alternative considered: only catch the write errors.
+- Why: an upload's size is known, and the framework's temp-file error is hard to catch cleanly.
+- Tradeoff: the check can refuse or accept wrongly if other programs use or free space during the upload; a small clip that never reaches the temp folder is still counted twice.
+- Smaller calls:
+  - GB means 1024^3, the need rounds up and the free space rounds down. Alternative: plain rounding. Why: the two numbers never read as if the clip would fit. Under 0.1 GB free reads "0.0 GB".
+  - Only a lettered drive is named; a network share or other path gets no location. Why: a message never carries a path.
