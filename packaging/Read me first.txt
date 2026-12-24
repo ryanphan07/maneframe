@@ -9,6 +9,8 @@ BEFORE THE FIRST START (avoids a Windows warning every time)
    - "Open File - Security Warning": click Run (untick "Always ask before opening this file").
    - "Windows protected your PC": click "More info", then "Run anyway".
 2. Your browser opens the app. Leave the black window open; close it to stop Maneframe.
+   Starting it again while it is running opens the running copy in your browser; while it is still
+   starting, the new window says so.
 
 The first time, Maneframe asks which language model to download from Hugging Face (Enter takes the
 recommended one):
