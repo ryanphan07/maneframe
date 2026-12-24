@@ -286,3 +286,104 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Alternative considered: taking the best arm (facts as text) to the test windows anyway; tuning the facts, colors or prompt on the dev labels and scoring again.
 - Why: D35 set the +20 check before any label existed, and motion.md d says to close with the numbers if nothing wins; a rule changed after seeing the scores would not be a test.
 - Tradeoff: a small gain from facts as text (+7.8 points, interval -8.6 to +23.8, one more false move) is neither confirmed nor ruled out; one performance and one camera, 51 moving lion-windows.
+
+### D40. Dropped quips are a separate field of the final result
+- Decision: dropped quips go in a separate `dropped` field of the final result, with the reason worded by the backend.
+- Alternative considered: keep them in `quips` with a flag; or also send them in `partial` while the job runs.
+- Why: playback, export and trim read `quips`, so they need no change. One optional field was what the task allowed.
+- Tradeoff: a dropped line appears in the list only once the job completes.
+- Scope: only overlap drops from `schedule_quips` (and, since D44, its late-line drops). Quips removed for `MIN_QUIP_GAP_SEC` spacing (`finalize_timeline`) and by export trim are not listed.
+
+### D41. Quip timing is scored one to one against the owner's moment labels
+- Decision: `eval_commentary.py --labels <csv> --run <csv>` pairs quips and labeled moments one to one when they are at most `LABEL_MATCH_SECONDS` apart (new setting, 2.0; `--label-window` overrides). The pairing has the most pairs, then the smallest total distance, then the earlier moment and the earlier quip. Quip time is the run's `t` after the app's `MIN_QUIP_GAP_SEC` filter (`commentary.finalize_timeline`). Clips are matched by sanitized file name, and only the all-videos export (`GET /api/labels.csv`) is accepted.
+- Alternative considered: pair nearest first; score every row of the run without the gap filter; reuse `MAX_SHIFT_SEC` as the window; accept the per-video CSV for a one-clip run.
+- Why: nearest first can leave a moment unpaired that another arrangement covers, and depends on visiting order. A quip the app drops is never spoken. Changing the scheduling tolerance must not change a metric. The per-video CSV does not say which clip it is from.
+- Tradeoff: the audio step (`schedule_quips`: shift or drop) is not reproduced because a run has no audio. Two different videos with the same file name cannot be told apart. A run with more quips gets more pairs by chance. The Wilson intervals treat lines of one clip as independent. The score says nothing about humor, grounding or whether a line is about the labeled move. The 2.0 s default is a choice, not a measurement: a little above the spacing of the sampled frames (10 s windows, 6 frames, about 1.67 s).
+- Smaller calls (choice / alternative / why):
+  - Each style in a run is scored on its own / pool them / pooled styles would double the quips per moment.
+  - A clip of the run with no labels is listed and left out of the totals (it fails when no clip of the run has labels) / fail / the labels export holds only labeled videos.
+  - Every label row is a moment, whatever its term or quality / filter by quality or term / least to undo.
+  - A missing `.stats.json` is a warning, and an arm run marked incomplete is refused / refuse both / the CSV alone can still be scored.
+
+### D42. One launcher per data folder
+- Decision: one launcher per data folder, held by a named Windows mutex, with the running app's URL in `running.json`. A second start opens that URL, or says Maneframe is still starting.
+- Alternative considered: a lock file holding a process id; probing ports 8000 and up; making `sweep_uploads` skip recent files.
+- Why: Windows frees a mutex when its process ends, so a closed window or a crash leaves nothing stale. A port probe cannot see a copy that is still downloading.
+- Tradeoff: Windows only (as the package is). A copy whose backend has hung is reported as "starting or downloading".
+- Smaller calls: `--change-model` while a copy runs waits for Enter, because `Change model.bat` closes its window on exit code 0. Download retries reset when the partial file passes its largest size at any earlier failure, not just the last one, because a server that ignores Range and restarts from 0 could otherwise be retried forever.
+
+### D43. The newest completed job never expires while the server runs
+- Decision: the newest completed job never expires while the server runs.
+- Alternative considered: a longer `JOB_TTL_SECONDS`; keeping every completed job.
+- Why: the result a user comes back to is the last one; keeping all of them grows the disk without bound.
+- Tradeoff: its video, audio and exports stay on disk until a later job completes or the app restarts.
+- Smaller call: `JobStore.create` no longer purges, because it forgot jobs without deleting their files.
+
+### D44. A line that would run past the end of the video moves earlier or is dropped
+- Decision: a spoken line that would run past the end of the video moves earlier by at most `MAX_SHIFT_SEC`, keeping 0.3 s after the previous audio, else it is dropped and listed with the reason. The only spoken line is kept.
+- Alternative considered: leave it and let it be cut off (the earlier behavior); cut or speed up the audio.
+- Why: a cut-off line is worse than a slightly early one or a reported gap.
+- Tradeoff: a line can be dropped for overrunning by no more than the silence at the end of its audio file.
+- Smaller calls (each cheap to reverse):
+  - The only spoken line, when it cannot fit, also moves `MAX_SHIFT_SEC` earlier (not before 0). Alternative: leave it at its own time. Why: more of it is heard, and that shift is already accepted.
+  - "Only spoken line" means no other line would be spoken; the first dropped one is kept. Partial timelines do not make this call, so a partial never shows a line the final result drops.
+  - The export pads with `apad=whole_dur=<length>`, a finite pad, instead of an endless one cut by `-t`.
+  - The scheduled timeline is returned sorted by time, since a line moved earlier can pass a silent one.
+
+## 2026-12-23
+
+### D45. Frames are picked by their real time
+- Decision: frame sampling and the 9:16 motion track read each frame's real time (`CAP_PROP_POS_MSEC` after `grab()`), seeking further back (1, 2, 4 s, ... down to 0) when a seek lands late.
+- Alternative considered: convert every upload to a constant frame rate; keep counting with the average rate.
+- Why: the times are already in the file. Conversion costs time and quality on every such clip. The average rate sampled frames up to 4.07 s from their labels on a 20 s test clip.
+- Tradeoff: on a long uneven-rate video a seek can land far from the wanted time, and the gap is grabbed through.
+
+### D46. The wanted time is rounded to the average frame grid
+- Decision: the wanted time is rounded to the average frame grid before "first frame later than half a frame before it".
+- Alternative considered: the same rule on the unrounded time.
+- Why: saved evaluation runs need constant-rate clips to give the frames they gave before. The unrounded rule picks the next frame on some exact half-frame ties that float rounding puts just below (for example t = 2.45 s at 10 fps).
+- Tradeoff: on an uneven-rate clip the threshold moves by up to half an average frame.
+
+### D47. Frame times are counted from the first frame's reported time
+- Decision: frame times are counted from the first frame's reported time, and a reported 0 on any later frame means "no time" (count frames).
+- Alternative considered: use the reported times as they are.
+- Why: an H.264 AVI with B-frames reports its first frame at 0.067 s (30 fps) and its last frames at 0, which would have changed the frames picked from a constant-rate clip. The mp4 and mov files tried report 0 for the first frame.
+- Tradeoff: one extra grab of the first frame per window.
+
+### D48. CI's browser check runs the real app against a fake model
+- Decision: CI's browser check runs the real backend and built page against a fake model server that only the test folder holds, with TTS off.
+- Alternative considered: a small real model in CI; recorded replies inside the app behind a test setting.
+- Why: a real model needs gigabytes and minutes per window; a test switch inside the app would let canned text reach a user. CI must not call the online voice service.
+- Tradeoff: says nothing about model output, prompt handling or sound. A change in what llama-server itself returns is not caught.
+- Smaller calls:
+  - The four tests run in series on one shared page, so the reload and download use the job the first test uploaded. Alternative: one test with steps. Why: separate names in the CI log.
+  - The closed port for the unreachable-model test is 9. Alternative: a random free port.
+  - The smoke backend also sets `WINDOW_SECONDS`, `FRAMES_PER_WINDOW` and `MIN_QUIP_GAP_SEC`, so a developer's `backend/.env` cannot change the expected rows. Other settings still come from `backend/.env`.
+  - The global setup is its own file, `e2e/smoke.setup.js`, and builds with an empty `VITE_API_BASE`, so `frontend/.env` cannot point the page at another port.
+  - `stack.js` also exports the Python path (`PYTHON`), which the check uses to find ffmpeg.
+
+### D49. A circuit breaker for the online voice service
+- Decision: in tts.py, for the online engine only, 2 lines in a row that could not reach the service (timeout, dropped connection, connection error) pause it for 60 s; lines in the pause get no audio at once. Then one trial line without a retry: an answer restores normal service, no answer starts a new 60 s. Shared by all jobs. 403, other HTTP answers (5xx included) and "no audio received" never count and reset the count. Module constants, not settings.
+- Alternative considered: a shorter timeout.
+- Why: a shorter timeout is still paid on every line and would cut off slow lines that work today.
+- Tradeoff: if the service recovers inside the 60 s, some lines stay text only.
+- Smaller calls:
+  - edge-tts `WebSocketError` counts as a dropped connection. Alternative: treat it as an answer. Why: it reports a failed socket, not a reply about the line. Cheap to reverse (one line in `_is_unreachable`).
+  - A trial that fails for any other reason (empty file, local write error) closes the breaker. Alternative: keep pausing. Why: only "could not be reached" is a reason to skip lines.
+
+### D50. The 30-frame probe seeks over long gaps
+- Decision: the 30-frame probe (crop box and vertical-export tracking) seeks to the next wanted frame when it is more than `PROBE_SEEK_GAP_FRAMES` = 250 frames ahead, and otherwise grabs forward. A failed read after a seek rewinds, grabs forward and stops seeking.
+- Alternative considered: always seek; keep the job's crop box for the export.
+- Why: grabbing costs grow with the length of the video. 250 is x264's default longest keyframe distance. The planner found always seeking much slower on a 40 s clip. The two callers need different things from the frames.
+- Tradeoff: on a long uneven-rate clip the probe frames are spread by time, not by frame number. A module constant, not a setting.
+
+### D51. The timing score is shown next to its chance level
+- Decision: the `--labels --run` report adds, per clip and in total, the hits expected by chance and the share of shifts that score at least the observed hits. All quips of a clip move later by one amount, wrapping at the end of the clip, and are scored again, for even shifts over the whole clip (one every 0.1 s, at most 2000, zero included). Clips shift independently: the total convolves their hit counts in whole numbers. Eval runs record `clip_seconds` in each `windows` entry of the stats file. An older run gets an estimated length (highest window number times `WINDOW_SECONDS`, or the last moment or quip if later) and is marked as estimated; without a stats file there is no chance level.
+- Alternative considered: random quip times; random shifts with a seed.
+- Why: random times lose the spacing and compare against something the app never produces. Even shifts need no seed and always give the same output.
+- Tradeoff: quips and moments may both follow the music, so beating chance does not show that a line is about the move. Short clips with few moments can show little. The first and last quip can come close together where the shift wraps. Quips also move into windows that failed or were left out by `--max-windows`. It is not a pass or fail rule; a win rule is the owner's decision.
+- Smaller calls (choice / alternative / why):
+  - A quip or moment up to 0.1 s past a recorded length extends it silently; further out, the length is extended and marked as estimated / trust the record / otherwise a quip at the very end would wrap with no shift and change the observed score.
+  - The windows of an arm run's `failed_windows` count towards an estimated length / only `windows` / the clip did last that long.
+  - A length that is not a finite number of 0 or more is refused like any unreadable stats file / fall back to an estimate / it would hide a broken file.
+  - A share under 0.1% is printed as "under 0.1%" / 0.0% / the share is never zero.

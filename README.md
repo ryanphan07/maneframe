@@ -45,7 +45,7 @@ Browser (React/Vite)                    FastAPI backend                         
 Key design points:
 - Motion-based crop: wide stage shots are cropped once per video to where the bright, moving performers are, so the model sees them at useful resolution.
 - Windowed analysis: one LLM call per 10 s window, passing the last two quips to avoid repeats.
-- Server-side scheduling: an audio line never starts before the previous one ends plus 0.3 s. It is shifted up to 2 s later, otherwise dropped; the finished quip list shows a dropped line as skipped, with the reason. Lines without audio are still shown.
+- Server-side scheduling: an audio line never starts before the previous one ends plus 0.3 s. It is shifted up to 2 s later, otherwise dropped; the finished quip list shows a dropped line as skipped, with the reason. A line that would run past the end of the video starts up to 2 s earlier, otherwise it is dropped, unless it is the only spoken line. Lines without audio are still shown.
 - Styles and continuity: `hype`, `deadpan` or `broadcast` commentary from a dropdown; each window gets the previous quips and a lion dance glossary. Output is schema-constrained (`LLM_JSON_SCHEMA`).
 - Progressive results: audio is synthesized per window, so the finished part of the commentary plays while the rest is still being analyzed.
 - Phone clips: HEVC, unreadable, rotated, HDR (HLG/PQ) and oversized (long side above `TRANSCODE_MAX_SIDE`, including H.264) uploads are converted to upright SDR H.264 first (at most 1080p and 30 fps, HDR tone-mapped to SDR; a 40 s 4K 120 fps HDR clip converts in about a minute). The H.264 size and HDR triggers were tested on tiny generated clips only, not a real 4K H.264 clip.
@@ -72,9 +72,9 @@ For team members: no Python, Node, ffmpeg or git needed (the video tool is downl
 5. First run only: the black window shows this PC's memory, graphics card and free disk space, and offers two language models. Press Enter for the recommended one, or type `9` or `35`:
    - `35`: Qwen3.6-35B-A3B, download 16.5 GB (model 15.7 GB + vision 0.8 GB). Better commentary; recommended with 15 GB of RAM or more.
    - `9`: Qwen3.5-9B, download 6.1 GB (model 5.3 GB + vision 0.9 GB). For PCs with less memory.
-   The model is downloaded once from Hugging Face and checked against a checksum: a few minutes on a fast connection, much longer on slow Wi-Fi (one 35B download took 33 minutes). If it is interrupted, or you close the window, start Maneframe again and it continues where it stopped. A connection that crawls is dropped and resumed automatically.
+   The model is downloaded once from Hugging Face and checked against a checksum: a few minutes on a fast connection, much longer on slow Wi-Fi (one 35B download took 33 minutes). If it is interrupted, or you close the window, start Maneframe again and it continues where it stopped. A connection that crawls is dropped and resumed automatically. Only three failures in a row without any new data stop a download. A choice whose download did not finish is offered again as the Enter default.
    If the black window says "This PC could not load ... not enough graphics memory", double-click `Change model.bat`, choose `9`, then start Maneframe again.
-6. The browser opens. Keep the black window open while you use Maneframe; close it, or press Ctrl+C, to stop. Ports start at 8080 (language model) and 8000 (app) and move up when taken.
+6. The browser opens. Keep the black window open while you use Maneframe; close it, or press Ctrl+C, to stop. Ports start at 8080 (language model) and 8000 (app) and move up when taken. One copy runs per data folder; starting Maneframe again opens the running one in your browser.
 
 To switch models later, double-click `Change model.bat` (downloaded models are kept, so switching back needs no download). Commentary voices use edge-tts, so generating the audio needs internet even after the model and the video tool are downloaded.
 
@@ -167,14 +167,14 @@ Then set `TTS_ENGINE=kokoro` (and `KOKORO_VOICE=af_nicole`, the default voice) i
 | `TTS_ENGINE`, `PIPER_MODEL_PATH`, `PIPER_LENGTH_SCALE` | edge, models/piper/en_US-lessac-medium.onnx, 0.9 | Speech engine (`edge`, `piper` or `kokoro`) and Piper settings |
 | `KOKORO_MODEL_PATH`, `KOKORO_VOICES_PATH`, `KOKORO_VOICE`, `KOKORO_SPEED`, `KOKORO_LANG`, `KOKORO_GAIN_DB` | models/kokoro/kokoro-v1.0.onnx, models/kokoro/voices-v1.0.bin, af_nicole, 1.0, en-us, 0 | Kokoro model files, voice or blend, speed, language, fixed gain in dB |
 | `TTS_VOICE`, `TTS_RATE`, `TTS_TIMEOUT_SECONDS`, `TTS_CONCURRENCY`, `TTS_RETRIES`, `TTS_RETRY_DELAY_SECONDS`, `TTS_ENABLED` | en-US-GuyNeural, +10%, 30, 1, 1, 1, true | Speech |
-| `MAX_SHIFT_SEC` | 2.0 | Largest delay allowed to avoid audio overlap |
+| `MAX_SHIFT_SEC` | 2.0 | Largest move, later to avoid audio overlap or earlier to finish before the video ends |
 | `LABELS_DIR` | `data/labels` | Where moment labels are stored, one `<sha256 of the video>.json` per clip; git-ignored and kept after jobs expire |
 | `LABEL_MATCH_SECONDS` | 2.0 | Eval only: how far a quip may be from a labeled moment when `eval_commentary.py --labels` scores a run |
 | `FFMPEG_PATH`, `EXPORT_TIMEOUT_SECONDS`, `TRANSCODE_TIMEOUT_SECONDS` | bundled, 1800, 3600 | ffmpeg for mp4 export: empty uses the binary from `imageio-ffmpeg` (installed by requirements.txt); set a path to use your own |
 | `EXPORT_DUCK_DB`, `EXPORT_QUIP_LUFS` | -14, -14 | mp4 export: how far the original audio is lowered under a quip, and the loudness each quip is normalized to |
 | `TRANSCODE_MAX_SIDE`, `TRANSCODE_MAX_FPS` | 1920, 30 | A clip is converted when it is HEVC or unreadable, rotated, HDR (HLG/PQ), or its long side is above `TRANSCODE_MAX_SIDE`; the copy is scaled to at most that long side and frame rate and HDR is tone-mapped to SDR. Frame rate alone does not trigger a conversion |
 | `MAX_VIDEO_SECONDS`, `MAX_UPLOAD_MB` | 1800, 2048 | Upload limits (guards, not speed promises) |
-| `JOB_TTL_SECONDS`, `JOB_STALE_SECONDS`, `CLEANUP_INTERVAL_SECONDS` | 3600, 1800, 600 | Job expiry; stale-running-job timeout; cleanup interval |
+| `JOB_TTL_SECONDS`, `JOB_STALE_SECONDS`, `CLEANUP_INTERVAL_SECONDS` | 3600, 1800, 600 | Job expiry (the newest completed job does not expire while the server runs); stale-running-job timeout; cleanup interval |
 | `CORS_ORIGINS`, `PUBLIC_BASE_URL`, `LOG_LEVEL` | localhost:5173/3000, http://localhost:8000, INFO | Server |
 
 The system prompt is `backend/app/prompts/commentary_system.txt` plus `lion_dance_glossary.txt` (marked DRAFT until reviewed), an optional `examples.txt` (added only when it has real examples) and the chosen style from `prompts/styles/*.txt`. Restart the backend after editing. Each window also gets the last two windows' summaries and recent quips as earlier context.
@@ -188,6 +188,7 @@ To check timing against your own moment labels, download `GET /api/labels.csv` a
 ```powershell
 pytest backend/tests -q          # counts: docs/CONVENTIONS.md Commands. LLM and edge-tts faked, real tiny videos and a real mp3 for the rest; real Piper, Kokoro and ffmpeg tests (skipped without them)
 cd frontend; npm test; npm run lint; npm run build
+cd frontend; npm run test:smoke  # upload to downloaded mp4 in a browser with a fake model and no voice service; runs in CI
 cd frontend; npm run test:e2e    # real-browser checks against the real stack (about 10 minutes, needs the model)
 ```
 `npm run test:e2e` (Playwright, Chromium with autoplay allowed) is kept out of `npm test`. It builds `frontend/dist`, starts llama-server from `backend/.env` (`LLAMA_SERVER_PATH`, `LLM_MODEL_PATH`, `LLM_MMPROJ_PATH`, `LLM_BASE_URL`) unless one is already healthy there, and starts the backend on port 8000 (that port must be free; uploads go to `logs/e2e/data`, not the real uploads folder). It needs `shorter_test.mp4` and `hoco_40s.mp4` in your Downloads folder (override with `E2E_CLIP_SHORT`, `E2E_CLIP_LONG`), `ffprobe` on PATH (or `FFPROBE_PATH`), and the Playwright browser (`npx playwright install chromium`). Screenshots per scenario land in `logs/e2e/` (git-ignored). `E2E_CHANNEL=msedge` runs Edge instead of Chromium. Everything the run started is stopped at the end.
@@ -225,7 +226,7 @@ The shorter_test row is from 2026-10-28; the hoco_40s row was re-measured on 202
 - Single user, in-memory jobs, no auth, one job at a time (a second upload gets 409; the LLM server is single-slot). Starting the backend deletes leftover job files (`<job id>_<name>` videos, `<job id>` audio and export folders) in `uploads/`; other files there are left alone.
 - Longest clip measured: 327 s (a 1080p 30 fps copy of the 6 GB phone clip below, Qwen3.6-35B-A3B, 2026-11-05): 23.3 min of processing (about 4.3x real time), 33 windows at about 40 s each with no growth in prompt size, nothing skipped, first playable quip after 82 s, 811 MB peak backend memory, 69 s to render the captioned mp4 export; see `docs/BENCHMARKS.md`. Clips up to `MAX_VIDEO_SECONDS` are allowed; a 327 s, 6 GB clip (4K 120 fps HDR, about 1.1 GB per minute) is rejected by the default 2 GB upload limit after the whole file has been sent; see `docs/research/large_uploads.md` for options. A 40 s cut of that clip (752 MB) was processed end to end.
 - Processing is slow on local hardware: 40 s of video took 189 s (about 4.7x real time) on Qwen3.5-9B, 43 s per model call on average (2026-11-02; 251 s and 54 s on 2026-10-28). Skipped windows leave gaps without commentary; jobs are lost on restart. The 35B-A3B (UD-Q3_K_XL, `-c 8192`) measured 173 s on 2026-11-02 and 212 s cold on 2026-11-03 (5.3x real time) for the same clip; the difference between those days is unexplained.
-- Speech needs internet (edge-tts) unless `TTS_ENGINE=piper` or `kokoro`. A transient TTS failure is retried once; if edge-tts stays unreachable the app shows the commentary as text with a notice.
+- Speech needs internet (edge-tts) unless `TTS_ENGINE=piper` or `kokoro`. A transient TTS failure is retried once; after 2 lines in a row cannot reach edge-tts the app stops trying for 60 s. Lines without audio are shown as text, with a notice when no line has audio.
 - `.avi` and some `.mov` files are accepted by the server but may not play in the browser.
 - Runs natively on Windows only; there are no Docker files.
 
