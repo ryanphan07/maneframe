@@ -48,6 +48,19 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
+  # scripts/release.ps1 with stand-ins for git, gh, the build and the model, in both PowerShells.
+  release-script:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1
+        shell: powershell
+        run: .\scripts\test_release.ps1
+      - name: PowerShell 7
+        shell: pwsh
+        run: .\scripts\test_release.ps1
+
   # Upload to downloaded result in a real browser, with a fake model and TTS off (frontend/e2e/smoke.config.js).
   browser:
     runs-on: windows-latest
