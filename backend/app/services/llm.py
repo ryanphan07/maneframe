@@ -7,22 +7,34 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 from app.config import settings
+from app.local_only import LOCAL_HOSTS
 
 logger = logging.getLogger("maneframe.llm")
 
 try:
-    from openai import AsyncOpenAI
+    from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 except ImportError:  # pragma: no cover - optional dependency in lightweight CI
     AsyncOpenAI = None
 
-llm_client = AsyncOpenAI(
-    base_url=settings.LLM_BASE_URL,
-    api_key=settings.LLM_API_KEY,
-    timeout=settings.LLM_TIMEOUT,
-    max_retries=0,  # the SDK default of 2 would turn one 300 s timeout into 15 minutes
-) if AsyncOpenAI is not None else None
+
+def make_client(base_url: str):
+    """The model client for base_url. A model on this PC is called directly: a system proxy must not get the frames."""
+    kwargs: Dict[str, Any] = {}
+    if urlsplit(base_url).hostname in LOCAL_HOSTS:
+        kwargs["http_client"] = DefaultAsyncHttpxClient(trust_env=False)
+    return AsyncOpenAI(
+        base_url=base_url,
+        api_key=settings.LLM_API_KEY,
+        timeout=settings.LLM_TIMEOUT,
+        max_retries=0,  # the SDK default of 2 would turn one 300 s timeout into 15 minutes
+        **kwargs,
+    )
+
+
+llm_client = make_client(settings.LLM_BASE_URL) if AsyncOpenAI is not None else None
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 PROMPT_PATH = PROMPTS_DIR / "commentary_system.txt"

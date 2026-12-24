@@ -96,9 +96,14 @@ def free_port(preferred, avoid=()):
     raise Stop(f"No free port found from {preferred} to {preferred + 199}.")
 
 
+def open_local(request, timeout):
+    """urlopen for an address on this PC: never through the system proxy (downloads still use it)."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)
+
+
 def http_get(url, timeout=3):
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with open_local(url, timeout) as r:
             return r.status, r.read().decode("utf-8", "replace")
     except Exception:
         return None, ""
@@ -825,7 +830,7 @@ def run(data, change_model):
                              "messages": [{"role": "user", "content": "Say hi."}],
                              "chat_template_kwargs": {"enable_thinking": False}}).encode())
         try:
-            urllib.request.urlopen(warm, timeout=WARMUP_TIMEOUT).read()
+            open_local(warm, WARMUP_TIMEOUT).read()
         except Exception:  # best effort: the real run reports any actual model problem
             print("Warm-up did not finish; the first commentary may take longer.")
 
