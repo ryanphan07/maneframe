@@ -471,7 +471,7 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Alternatives considered: `--cors-origins localhost` (the request would still run, and Host is not checked); sending model traffic through the backend (far more code).
 - Why: a web page could use llama-server's port. The key goes by environment variable, not `--api-key`, because a command line shows in the process list.
 - Tradeoff: another program can no longer use the packaged app's model port; that was never a documented feature.
-- Checked by hand (llama-server b10679, no model loaded, 2026-12-23): `/health` without a key 200; `/v1/chat/completions`, `/props` and `/v1/models` without a key 401; with the key 400 "model 'x' not found". A full job with the key is not yet checked.
+- Checked by hand (llama-server b10679, no model loaded, 2026-12-23): `/health` without a key 200; `/v1/chat/completions`, `/props` and `/v1/models` without a key 401; with the key 400 "model 'x' not found". A full packaged job with the key passed in the s95 dry run (commit 68be985: 6 PASS, 0 WARN).
 
 ### D63. A video's only spoken line moves as far earlier as it needs to finish
 - Decision: a video's only spoken line that would run past the end moves as far earlier as it needs to finish before the end (not before 0), however far that is. This replaces D44's smaller call that the only line also moves `MAX_SHIFT_SEC` earlier.
@@ -498,3 +498,13 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
   - The test is a plain script with stand-ins plus a syntax check, not Pester or PSScriptAnalyzer. Why: this PC has Pester 3 and no analyzer, CI has newer ones; a plain script behaves the same on both.
   - `release.ps1` has a `-Python` parameter so the test can pass a stand-in.
   - CHANGELOG v0.4.0 is dated 2026-12-24, the day the date was added, which may not be the day of the release.
+
+### D65. A running job can be cancelled and ends as `error`
+- Decision: `POST /api/jobs/{job_id}/cancel` stops a running job, which ends as `error` with the message `Cancelled.`
+- Alternatives considered: `DELETE` on the job; a new `cancelled` status.
+- Why: the job record stays so an open page can read why it ended, and every page, the WebSocket and polling already treat `error` as an end state.
+- Tradeoff: another program can tell a cancelled job from a failed one only by its message.
+- Smaller calls:
+  - A finished job is never cancelled (409). Alternative: discard its result. Why: the result took many minutes to make. Tradeoff: none for the page, which shows no button then.
+  - The route waits up to 5 s for the task (`CANCEL_WAIT_SECONDS`, a constant). Alternative: answer at once. Why: files are normally gone when it answers. Tradeoff: after 5 s it answers 200 while the task may still be ending.
+  - The button asks once (`window.confirm`) and appears only after the server accepted the clip. Tradeoff: one more click; an upload in progress cannot be stopped.

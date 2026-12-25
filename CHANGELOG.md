@@ -18,6 +18,7 @@
 - Security: other websites can no longer start jobs on, listen to or read data from the app running on your PC. Running from source, to open it from another device set `PUBLIC_BASE_URL` to the address typed there.
 - Security: a web page you visit can no longer use the language model running on your PC in the downloaded app: the model's port now asks for a key that the app makes at each start. Running from source is unchanged.
 - Release check: `scripts/check_package.py` runs a built zip with the real model and voice service before it is published.
+- You can now cancel a clip that is being worked on (`Cancel` under the progress bar) and upload another one right away.
 - When the disk fills up during an upload, a conversion or an export, the app says the disk is full instead of blaming the video or showing an internal error. An upload that does not fit also says how much space is needed.
 - A failed upload no longer clears the finished commentary on screen; the reason appears as a pop-up message.
 - Works on a PC with a system proxy switched on, and video frames are no longer sent to the proxy.
