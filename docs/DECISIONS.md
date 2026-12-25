@@ -472,3 +472,29 @@ A 10+ minute clip is one job of about 60 windows. Today one failed window fails 
 - Why: a web page could use llama-server's port. The key goes by environment variable, not `--api-key`, because a command line shows in the process list.
 - Tradeoff: another program can no longer use the packaged app's model port; that was never a documented feature.
 - Checked by hand (llama-server b10679, no model loaded, 2026-12-23): `/health` without a key 200; `/v1/chat/completions`, `/props` and `/v1/models` without a key 401; with the key 400 "model 'x' not found". A full job with the key is not yet checked.
+
+### D63. A video's only spoken line moves as far earlier as it needs to finish
+- Decision: a video's only spoken line that would run past the end moves as far earlier as it needs to finish before the end (not before 0), however far that is. This replaces D44's smaller call that the only line also moves `MAX_SHIFT_SEC` earlier.
+- Alternative considered: keep the `MAX_SHIFT_SEC` limit and let the end be cut off.
+- Why: a cut-off line is worse than an early one, and dropping it leaves the video silent.
+- Tradeoff: the line can be spoken well before the moment it describes.
+- Smaller calls:
+  - "Only spoken line" means only one quip has audio at all. With two or more spoken lines of which none fits, the kept one still moves `MAX_SHIFT_SEC`, as before (multi-line logic was out of scope).
+  - The start is rounded down to 2 decimals, so rounding cannot push the end past the video.
+  - Two existing assertions expected the old limit and were changed: `test_audio.py` (7.0 to 6.0) and `test_progressive.py` (6.0 to 5.0).
+
+### D64. A release is one local command that publishes only after a typed `y`
+- Decision: `scripts/release.ps1` does the whole release and publishes only after a typed `y`.
+- Alternative considered: a GitHub Actions release workflow.
+- Why: the check needs the 6 GB model and the graphics card on this PC.
+- Tradeoff: a release can only be made from this PC.
+- Smaller calls:
+  - Every stop before the tag push removes the local tag, an answer of "n" included. The built zip and its pass are kept in `build\release-state.json`, so the next run does not build again.
+  - After the tag is pushed it stays, and the next run finishes the release. Alternative: delete the tag on GitHub after a failure. Why: nothing remote is removed by a script, and the tag already points at the checked commit.
+  - `-DryRun` asks nothing: check warnings and Unreleased entries are printed only. A later real run asks about the stored warnings before it publishes. On a branch other than main, the main, level-with-origin and CI checks are notes.
+  - A declined warning discards the pass, so the next run builds and checks again (the voice service may have been down).
+  - An untracked file blocks only under `backend/`, `frontend/`, `packaging/` or `scripts/`. Alternative: block on any. Why: only those folders reach the zip.
+  - The checksum goes into the release text when the release is created, not by a second edit.
+  - The test is a plain script with stand-ins plus a syntax check, not Pester or PSScriptAnalyzer. Why: this PC has Pester 3 and no analyzer, CI has newer ones; a plain script behaves the same on both.
+  - `release.ps1` has a `-Python` parameter so the test can pass a stand-in.
+  - CHANGELOG v0.4.0 is dated 2026-12-24, the day the date was added, which may not be the day of the release.
